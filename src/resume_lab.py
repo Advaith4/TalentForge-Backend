@@ -369,7 +369,7 @@ def analyze_resume(resume_text: str, target_role: str = "") -> dict[str, Any]:
     llm_payload: dict[str, Any] | None = None
 
     try:
-        from crew import run_resume_analyzer
+        from src.ai.orchestration.resume import run_resume_analyzer
 
         llm_payload = run_resume_analyzer(resume_text, target_role)
     except Exception as exc:

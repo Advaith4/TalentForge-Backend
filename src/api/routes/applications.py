@@ -1,8 +1,5 @@
 import logging
-import os
-import shutil
-import uuid
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any
 
 from fastapi import (
@@ -23,46 +20,25 @@ from src.models import (
     ApplicationAIAnalysis,
     AuditLog,
     CandidateApplication,
-    CandidateDocument,
-    CandidateProfile,
-    Employee,
-    EmployeeDocument,
-    EmployeeLifecycleEvent,
-    EmployeeOnboarding,
-    EmployeeOnboardingTask,
-    EmployeeProfile,
-    HRNotification,
     HumanEvaluation,
     InterviewSession,
     JobPosting,
-    OnboardingTask,
-    OnboardingTemplate,
     User,
 )
-from src.resume_lab import parse_resume
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
+from src.services.recruitment.hire import hire_candidate
+from src.services.recruitment.schemas import HireApplicationReq
 from src.services.recruitment_ai import (
     analysis_payload,
     analyze_application,
     application_payload,
     rank_applications_for_job,
 )
+from src.services.resume_upload import extract_resume_text
 from utils.resume_parser import extract_text_from_pdf
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/applications", tags=["applications"])
-
-MAX_FILE_SIZE_MB = 5
-
-
-class HireApplicationReq(BaseModel):
-    department: str = Field(default="", max_length=120)
-    designation: str = Field(default="", max_length=120)
-    salary: float | None = None
-    joining_date: date | None = None
-    employee_code: str | None = Field(default=None, max_length=40)
-    onboarding_template_id: int | None = None
-
 
 @router.post("/apply", status_code=201)
 async def apply_to_job(
@@ -94,7 +70,7 @@ async def apply_to_job(
             detail="You have already submitted an application for this job opening."
         )
 
-    resume_text = await _extract_resume_text(file)
+    resume_text = await extract_resume_text(file, extract_text_from_pdf)
     application = CandidateApplication(
         candidate_user_id=current_user.id,
         job_id=job.id,
@@ -172,211 +148,7 @@ def hire_application(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr")),
 ):
-    application = session.get(CandidateApplication, application_id)
-    if not application:
-        raise HTTPException(status_code=404, detail="Application not found")
-
-    candidate = session.get(User, application.candidate_user_id)
-    job = session.get(JobPosting, application.job_id)
-    if not candidate:
-        raise HTTPException(status_code=404, detail="Candidate user not found")
-    if not job:
-        raise HTTPException(status_code=404, detail="Job posting not found")
-
-    employee = session.exec(select(Employee).where(Employee.user_id == candidate.id)).first()
-    parsed = parse_resume(application.resume_text)
-    skills = ", ".join(parsed.get("skills", [])) or job.required_skills or ""
-    now = datetime.utcnow()
-
-    candidate.role = "employee"
-    candidate.target_role = req.designation.strip() or job.title
-    application.status = "Hired"
-
-    # Retrieve candidate profile and documents
-    candidate_profile = session.exec(select(CandidateProfile).where(CandidateProfile.user_id == candidate.id)).first()
-
-    if employee is None:
-        employee = Employee(
-            user_id=candidate.id,
-            employee_code=(req.employee_code or _next_employee_code(session)).strip(),
-            department=req.department.strip() or job.department,
-            designation=req.designation.strip() or job.title,
-            salary=req.salary,
-            joining_date=req.joining_date or date.today(),
-            skills=skills,
-        )
-    else:
-        employee.department = req.department.strip() or employee.department or job.department
-        employee.designation = req.designation.strip() or employee.designation or job.title
-        employee.salary = req.salary if req.salary is not None else employee.salary
-        employee.joining_date = req.joining_date or employee.joining_date or date.today()
-        employee.skills = employee.skills or skills
-        if req.employee_code:
-            employee.employee_code = req.employee_code.strip()
-
-    # Pre-populate Employee fields if candidate profile exists
-    if candidate_profile:
-        employee.full_name = candidate_profile.full_name or employee.full_name or candidate.username
-        employee.phone = candidate_profile.phone or employee.phone
-        employee.address = candidate_profile.address or employee.address
-        employee.date_of_birth = candidate_profile.date_of_birth or employee.date_of_birth
-        employee.years_of_experience = candidate_profile.years_of_experience or employee.years_of_experience
-        employee.certifications = candidate_profile.certifications or employee.certifications
-
-    session.add(candidate)
-    session.add(application)
-    session.add(employee)
-    session.flush()
-
-    # Create/update employee profile with pre_populated=True
-    employee_profile = session.exec(select(EmployeeProfile).where(EmployeeProfile.user_id == candidate.id)).first()
-    if employee_profile is None:
-        employee_profile = EmployeeProfile(
-            user_id=candidate.id,
-            employee_id=employee.id,
-            pre_populated=True,
-        )
-    else:
-        employee_profile.pre_populated = True
-        employee_profile.employee_id = employee.id
-
-    if candidate_profile:
-        employee_profile.phone = candidate_profile.phone or employee_profile.phone
-        employee_profile.address = candidate_profile.address or employee_profile.address
-        employee_profile.skills = candidate_profile.technical_skills or employee_profile.skills
-        employee_profile.certifications = candidate_profile.certifications or employee_profile.certifications
-        # Pre-populate previous experience combining previous work details and education
-        exp_parts = []
-        if candidate_profile.current_role or candidate_profile.current_company:
-            exp_parts.append(f"Previous Role: {candidate_profile.current_role} at {candidate_profile.current_company} ({candidate_profile.years_of_experience or 0} years experience)")
-        if candidate_profile.degree or candidate_profile.institution:
-            exp_parts.append(f"Education: {candidate_profile.degree} from {candidate_profile.institution} (Graduated: {candidate_profile.graduation_year or 'N/A'}, CGPA: {candidate_profile.cgpa_percentage or 'N/A'})")
-        if exp_parts:
-            employee_profile.previous_experience = "\n".join(exp_parts)
-
-    session.add(employee_profile)
-
-    # Record Joined lifecycle event
-    joined_event = EmployeeLifecycleEvent(
-        employee_id=employee.id,
-        event_type="Joined",
-        event_date=date.today(),
-        description=f"Joined the company as {employee.designation} in {employee.department}.",
-        created_by=current_user.id
-    )
-    session.add(joined_event)
-
-    # Migrate candidate documents to employee documents without duplicating file
-    cand_docs = session.exec(select(CandidateDocument).where(CandidateDocument.user_id == candidate.id)).all()
-    for c_doc in cand_docs:
-        existing_emp_doc = session.exec(
-            select(EmployeeDocument)
-            .where(EmployeeDocument.user_id == candidate.id)
-            .where(EmployeeDocument.document_type == c_doc.document_type)
-        ).first()
-        if not existing_emp_doc:
-            emp_doc = EmployeeDocument(
-                user_id=candidate.id,
-                employee_id=employee.id,
-                document_type=c_doc.document_type,
-                original_filename=c_doc.original_filename,
-                stored_path=c_doc.stored_path,
-                verification_status=c_doc.verification_status,
-                rejection_comment=c_doc.rejection_comment,
-                uploaded_at=c_doc.uploaded_at,
-                reviewed_at=c_doc.reviewed_at,
-                reviewed_by=c_doc.reviewed_by,
-            )
-            session.add(emp_doc)
-
-    # Smart Onboarding Template Assignment (by department if not manually provided)
-    onboard_tmpl_id = req.onboarding_template_id
-    if not onboard_tmpl_id:
-        dept = req.department.strip() or job.department or ""
-        templates = session.exec(select(OnboardingTemplate).where(OnboardingTemplate.is_active == True)).all()
-        for t in templates:
-            if dept.lower() in t.name.lower() or t.name.lower() in dept.lower():
-                onboard_tmpl_id = t.id
-                break
-
-    # Automatically trigger onboarding assignment if template ID is provided or determined
-    if onboard_tmpl_id:
-        template = session.get(OnboardingTemplate, onboard_tmpl_id)
-        if template and template.is_active:
-            tasks = session.exec(
-                select(OnboardingTask)
-                .where(OnboardingTask.template_id == template.id)
-                .order_by(OnboardingTask.order_index, OnboardingTask.id)
-            ).all()
-            if tasks:
-                # Check for active duplicate onboarding plans
-                duplicate = session.exec(
-                    select(EmployeeOnboarding)
-                    .where(EmployeeOnboarding.employee_id == employee.id)
-                    .where(EmployeeOnboarding.template_id == template.id)
-                    .where(EmployeeOnboarding.status != "Completed")
-                ).first()
-                if not duplicate:
-                    plan = EmployeeOnboarding(
-                        employee_id=employee.id,
-                        template_id=template.id,
-                        assigned_by=current_user.id,
-                        status="Active",
-                        due_date=None,
-                        started_at=now,
-                        created_at=now,
-                        updated_at=now,
-                    )
-                    session.add(plan)
-                    session.flush()
-
-                    for task in tasks:
-                        session.add(
-                            EmployeeOnboardingTask(
-                                employee_onboarding_id=plan.id,
-                                task_title=task.title,
-                                task_description=task.description,
-                                order_index=task.order_index,
-                                is_required=task.is_required,
-                            )
-                        )
-                    # Notify employee
-                    session.add(
-                        HRNotification(
-                            user_id=employee.user_id,
-                            title="Onboarding Assigned",
-                            message=f"You have been assigned the {template.name} onboarding plan.",
-                            event_type="onboarding_assigned",
-                            related_id=plan.id,
-                            is_read=False,
-                        )
-                    )
-                    # Record Onboarding Started event
-                    onboarding_event = EmployeeLifecycleEvent(
-                        employee_id=employee.id,
-                        event_type="Onboarding Started",
-                        event_date=date.today(),
-                        description=f"Onboarding started with plan: '{template.name}'.",
-                        created_by=current_user.id
-                    )
-                    session.add(onboarding_event)
-
-    try:
-        session.commit()
-    except Exception as exc:
-        session.rollback()
-        raise HTTPException(status_code=409, detail=f"Could not create employee record: {exc}") from exc
-
-    session.refresh(employee)
-    session.refresh(application)
-
-    return {
-        "success": True,
-        "message": "Candidate hired and employee profile created.",
-        "application": application_payload(session, application),
-        "employee": _employee_payload(session, employee),
-        "hired_at": now.isoformat(),
-    }
+    return hire_candidate(application_id, req, session, current_user.id)
 
 
 @router.get("/rankings/{job_id}")
@@ -389,55 +161,6 @@ def get_job_rankings(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return {"job": {"id": job.id, "title": job.title}, "rankings": rank_applications_for_job(session, job_id)}
-
-
-async def _extract_resume_text(file: UploadFile) -> str:
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-
-    os.makedirs("data", exist_ok=True)
-    temp_path = f"data/application_resume_{uuid.uuid4().hex}.pdf"
-
-    try:
-        with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        size_mb = os.path.getsize(temp_path) / (1024 * 1024)
-        if size_mb > MAX_FILE_SIZE_MB:
-            raise HTTPException(status_code=400, detail=f"File exceeds {MAX_FILE_SIZE_MB}MB limit.")
-
-        resume_text = extract_text_from_pdf(temp_path)
-        if not resume_text or len(resume_text.strip()) < 50:
-            raise HTTPException(status_code=400, detail="Could not extract text from PDF. Is it a scanned image?")
-        return resume_text
-    finally:
-        await file.close()
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-
-
-def _next_employee_code(session: Session) -> str:
-    existing_count = len(session.exec(select(Employee)).all())
-    for offset in range(existing_count + 1, existing_count + 1000):
-        code = f"TF-{offset:05d}"
-        if not session.exec(select(Employee).where(Employee.employee_code == code)).first():
-            return code
-    return f"TF-{uuid.uuid4().hex[:8].upper()}"
-
-
-def _employee_payload(session: Session, employee: Employee) -> dict[str, Any]:
-    user = session.get(User, employee.user_id)
-    return {
-        "id": employee.id,
-        "user_id": employee.user_id,
-        "username": user.username if user else "",
-        "employee_code": employee.employee_code,
-        "department": employee.department,
-        "designation": employee.designation,
-        "salary": employee.salary,
-        "joining_date": employee.joining_date.isoformat() if employee.joining_date else None,
-        "skills": employee.skills,
-    }
 
 
 @router.get("/{application_id}/credibility")
@@ -577,7 +300,6 @@ def submit_hitl_decision(
         raise HTTPException(status_code=400, detail="AI analysis must be generated before HITL review")
 
     prev_score = analysis.fit_score
-    prev_status = analysis.hitl_status
 
     if body.new_score is not None:
         analysis.fit_score = body.new_score

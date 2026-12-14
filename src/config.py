@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -25,6 +27,7 @@ class Settings(BaseSettings):
     PGSSLMODE: str = "require"
     DATABASE_CONNECT_TIMEOUT: int = 10
     AUTO_CREATE_DB_SCHEMA: bool = True
+    DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
 
     # --- JWT ---
     SECRET_KEY: str = "change-me-in-production-min-32-chars!!"

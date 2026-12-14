@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from crew import run_interview_answer, run_interview_start
+from src.ai.orchestration.interview import run_interview_answer, run_interview_start
 from src.api.dependencies import get_current_user
 from src.database.connection import get_session
 from src.models import MockInterviewSession, Resume, User

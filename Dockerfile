@@ -46,7 +46,8 @@ COPY ./agents ./agents
 COPY ./tasks ./tasks
 COPY ./utils ./utils
 COPY ./scripts ./scripts
-COPY ./crew.py ./crew.py
+COPY ./alembic ./alembic
+COPY ./alembic.ini ./alembic.ini
 
 # Create writable data & evidence directories for non-root user
 RUN mkdir -p /app/data /app/evidence/logs /app/data/.crewai_storage && \

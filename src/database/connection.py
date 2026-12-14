@@ -49,7 +49,6 @@ def create_db_and_tables() -> None:
         SQLModel.metadata.create_all(engine)
     _ensure_user_role_column()
     _ensure_user_active_column()
-    _ensure_default_admin()
     _ensure_application_ai_analysis_table()
     _ensure_resume_lab_columns()
     _ensure_interview_context_columns()
@@ -134,39 +133,6 @@ def _ensure_postgres_user_active_column() -> None:
         for statement in statements:
             session.exec(text(statement))
         session.commit()
-
-
-def _ensure_default_admin() -> None:
-    """Bootstrap a default admin user if no admin user exists with username 'admin'."""
-    try:
-        from sqlmodel import select
-
-        from src.core.security import hash_password
-        from src.models import User
-
-        with Session(engine) as session:
-            existing_admin = session.exec(select(User).where(User.username == "admin")).first()
-            if existing_admin:
-                if existing_admin.role != "admin" or not getattr(existing_admin, "is_active", True):
-                    existing_admin.role = "admin"
-                    existing_admin.is_active = True
-                    existing_admin.hashed_password = hash_password("admin123")
-                    session.add(existing_admin)
-                    session.commit()
-                    logger.info("Updated existing 'admin' user to admin role and reset password to admin123.")
-            else:
-                new_admin = User(
-                    username="admin",
-                    hashed_password=hash_password("admin123"),
-                    role="admin",
-                    is_active=True
-                )
-                session.add(new_admin)
-                session.commit()
-                logger.info("Bootstrapped default admin user: admin/admin123")
-    except Exception as exc:
-        logger.warning("Default admin bootstrapping failed: %s", exc)
-
 
 
 def _ensure_application_ai_analysis_table() -> None:
