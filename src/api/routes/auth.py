@@ -3,15 +3,27 @@ src/api/routes/auth.py
 POST /api/auth/register  – create account with bcrypt password
 POST /api/auth/login     – verify credentials, return JWT
 """
-from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
-from sqlmodel import Session, select
+from typing import Annotated
 
-from src.core.security import create_access_token, hash_password, verify_password
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlmodel import Session
+
+from src.config import settings
+from src.core.auth_throttle import AuthThrottle
+from src.core.security import create_access_token
 from src.database.connection import get_session
 from src.models import User
+from src.services.authentication import authenticate, has_resume, register_candidate
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+login_throttle = AuthThrottle(per_minute=5, per_hour=20)
+login_ip_throttle = AuthThrottle(per_minute=30, per_hour=120)
+registration_throttle = AuthThrottle(per_minute=3, per_hour=10)
+
+
+def client_host(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
 
 
 class RegisterReq(BaseModel):
@@ -22,6 +34,8 @@ class RegisterReq(BaseModel):
 
 
 class LoginReq(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(min_length=3, max_length=50)
     password: str = Field(min_length=1, max_length=128)
 
@@ -35,40 +49,35 @@ class AuthResponse(BaseModel):
     has_resume: bool
 
 
+def auth_response(user: User, resume_available: bool) -> AuthResponse:
+    return AuthResponse(
+        access_token=create_access_token(user.id, user.username, user.role),
+        user_id=user.id,
+        username=user.username,
+        role=user.role,
+        has_resume=resume_available,
+    )
+
+
 @router.post("/register", response_model=AuthResponse, status_code=201)
-def register(req: RegisterReq, session: Session = Depends(get_session)):
-    existing = session.exec(select(User).where(User.username == req.username)).first()
-    if existing:
+def register(req: RegisterReq, request: Request, session: Annotated[Session, Depends(get_session)]):
+    if settings.AUTH_THROTTLE_ENABLED:
+        registration_throttle.check(client_host(request))
+    user = register_candidate(session, req.username, req.password)
+    if user is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
 
-    user = User(username=req.username, hashed_password=hash_password(req.password), role="candidate")
-    session.add(user)
-    session.commit()
-    session.refresh(user)
-
-    token = create_access_token(user.id, user.username, user.role)
-    return AuthResponse(access_token=token, user_id=user.id, username=user.username, role=user.role, has_resume=False)
+    return auth_response(user, resume_available=False)
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(req: LoginReq, session: Session = Depends(get_session)):
-    user = session.exec(select(User).where(User.username == req.username)).first()
-
+def login(req: LoginReq, request: Request, session: Annotated[Session, Depends(get_session)]):
+    if settings.AUTH_THROTTLE_ENABLED:
+        host = client_host(request)
+        login_ip_throttle.check(host)
+        login_throttle.check(f"{host}:{req.username.strip().casefold()}")
+    user = authenticate(session, req.username, req.password)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
 
-    stored_hash = (user.hashed_password or "").strip()
-    try:
-        password_valid = bool(stored_hash) and verify_password(req.password, stored_hash)
-    except ValueError:
-        password_valid = False
-    if not password_valid:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
-
-    from sqlmodel import select as sel
-
-    from src.models import Resume
-    has_resume = session.exec(sel(Resume).where(Resume.user_id == user.id)).first() is not None
-
-    token = create_access_token(user.id, user.username, user.role)
-    return AuthResponse(access_token=token, user_id=user.id, username=user.username, role=user.role, has_resume=has_resume)
+    return auth_response(user, resume_available=has_resume(session, user.id))

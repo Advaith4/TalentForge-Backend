@@ -12,8 +12,7 @@ load_dotenv()
 
 
 def create_skill_matcher() -> Agent:
-    model_name = settings.MODEL_NAME or "llama-3.1-8b-instant"
-    llm = get_llm(temperature=0.1, provider="groq", model=model_name)
+    llm = get_llm(temperature=0.1)
 
     return Agent(
         role="Skill Alignment & Competency Specialist",

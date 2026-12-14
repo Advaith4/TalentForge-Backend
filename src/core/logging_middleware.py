@@ -2,6 +2,7 @@
 src/core/logging_middleware.py
 Unified Request Context, Tracing, and Structured Logging Middleware for TalentForge AI.
 """
+import asyncio
 import json
 import logging
 import os
@@ -12,12 +13,35 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Request, Response
+from sqlmodel import Session
 from starlette.middleware.base import BaseHTTPMiddleware
 
 logger = logging.getLogger("talentforge.audit")
 
 EVIDENCE_LOGS_DIR = Path("evidence/logs")
 AUDIT_LOG_FILE = EVIDENCE_LOGS_DIR / "audit_trace.jsonl"
+
+
+def _persist_audit_log_to_db(entry: dict[str, Any]) -> None:
+    """Persist a structured audit entry to the database llmops_traces table."""
+    from src.database.connection import engine
+    from src.models import LLMOpsTrace
+
+    row = LLMOpsTrace(
+        timestamp=datetime.now(timezone.utc),
+        request_id=str(entry.get("request_id") or "req-unknown"),
+        user_id=str(entry["user_id"]) if entry.get("user_id") is not None else None,
+        agent=str(entry.get("agent") or "UnknownAgent"),
+        tool=str(entry["tool"]) if entry.get("tool") is not None else None,
+        latency_ms=float(entry.get("latency_ms") or 0.0),
+        input_tokens=int(entry.get("input_tokens") or 0),
+        output_tokens=int(entry.get("output_tokens") or 0),
+        status=str(entry.get("status") or "SUCCESS"),
+        details_json=json.dumps(entry.get("details") or {}),
+    )
+    with Session(engine) as session:
+        session.add(row)
+        session.commit()
 
 
 def log_agent_execution(
@@ -33,7 +57,7 @@ def log_agent_execution(
 ) -> dict[str, Any]:
     """
     Standardized logger for Agent and Tool executions.
-    Emits structured JSON to both the logger and evidence/logs/audit_trace.jsonl.
+    Persists structured audit entries to the database (Supabase/SQLite) and emits to logger.
     """
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
@@ -47,14 +71,19 @@ def log_agent_execution(
         "status": status,
         "details": details or {},
     }
-    
-    # Ensure directory exists
+
     try:
-        EVIDENCE_LOGS_DIR.mkdir(parents=True, exist_ok=True)
-        with open(AUDIT_LOG_FILE, "a", encoding="utf-8") as f:
-            f.write(json.dumps(entry) + "\n")
+        _persist_audit_log_to_db(entry)
     except Exception as exc:
-        logger.warning("Failed to write to audit log file: %s", exc)
+        logger.warning("Failed to persist audit log to database: %s", exc)
+
+    if os.getenv("AUDIT_LOG_TO_FILE", "").strip().lower() in {"1", "true", "yes"}:
+        try:
+            EVIDENCE_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            with open(AUDIT_LOG_FILE, "a", encoding="utf-8") as f:
+                f.write(json.dumps(entry) + "\n")
+        except Exception as exc:
+            logger.warning("Failed to write to audit log file: %s", exc)
 
     logger.info("AUDIT_TRACE: %s", json.dumps(entry))
     return entry
@@ -76,17 +105,19 @@ class RequestTracingMiddleware(BaseHTTPMiddleware):
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Process-Time-Ms"] = f"{latency_ms:.2f}"
 
-        # Only audit relevant API endpoints to avoid bloating logs
+        # Offload DB audit write so API latency is unaffected
         if request.url.path.startswith("/api/"):
-            log_agent_execution(
-                request_id=request_id,
-                user_id=getattr(request.state, "user_id", None),
-                agent="HttpGateway",
-                tool=f"{request.method} {request.url.path}",
-                latency_ms=latency_ms,
-                status=f"HTTP_{response.status_code}",
-                details={"status_code": response.status_code},
+            asyncio.create_task(
+                asyncio.to_thread(
+                    log_agent_execution,
+                    request_id=request_id,
+                    user_id=getattr(request.state, "user_id", None),
+                    agent="HttpGateway",
+                    tool=f"{request.method} {request.url.path}",
+                    latency_ms=latency_ms,
+                    status=f"HTTP_{response.status_code}",
+                    details={"status_code": response.status_code},
+                )
             )
 
         return response
-

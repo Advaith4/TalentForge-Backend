@@ -3,7 +3,6 @@ import logging
 import os
 import re
 import time
-from datetime import datetime
 from typing import Any
 
 import litellm
@@ -23,6 +22,7 @@ from src.services.interview_status import (
     INTERVIEW_STATUS_ANALYZING,
     INTERVIEW_STATUS_FAILED,
 )
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ def _estimate_tokens(text: str) -> int:
 
 
 def _utc_iso() -> str:
-    return datetime.utcnow().isoformat() + "Z"
+    return utc_now_naive().isoformat() + "Z"
 
 
 def _log_perf(metric: str, started: float, start_iso: str, **fields: Any) -> None:
@@ -118,7 +118,7 @@ def compile_hiring_intelligence(session_id: int):
 
     try:
         interview_session.status = INTERVIEW_STATUS_ANALYZING
-        interview_session.updated_at = datetime.utcnow()
+        interview_session.updated_at = utc_now_naive()
         db.add(interview_session)
         db.commit()
 
@@ -280,8 +280,10 @@ Return ONLY valid JSON matching this exact structure:
         if os.getenv("INTERVIEW_ENABLE_LLM_SYNTHESIS", "1").lower() in ("1", "true", "yes"):
             llm_started = time.perf_counter()
             llm_start_iso = _utc_iso()
+            from src.services.llm_router import get_completion_model
+
             response = litellm.completion(
-                model="groq/llama-3.1-8b-instant",
+                model=get_completion_model(),
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
                 temperature=0.2,
@@ -320,7 +322,7 @@ Return ONLY valid JSON matching this exact structure:
     except Exception:
         logger.exception("Failed to persist hiring intelligence for session %s", session_id)
         interview_session.status = INTERVIEW_STATUS_FAILED
-        interview_session.updated_at = datetime.utcnow()
+        interview_session.updated_at = utc_now_naive()
         db.add(interview_session)
         db.commit()
     finally:
@@ -584,7 +586,7 @@ def save_hiring_intelligence_results(
     interview_session.benchmarking = json.dumps(benchmarking_data)
     
     interview_session.status = INTERVIEW_STATUS_ANALYZED
-    interview_session.updated_at = datetime.utcnow()
+    interview_session.updated_at = utc_now_naive()
     session_db.add(interview_session)
     _upsert_interview_intelligence_report(
         session_db,
@@ -698,7 +700,7 @@ def _upsert_interview_intelligence_report(
         report = session_db.exec(
             select(InterviewIntelligenceReport).where(InterviewIntelligenceReport.application_id == app.id)
         ).first()
-    now = datetime.utcnow()
+    now = utc_now_naive()
     if report is None:
         report = InterviewIntelligenceReport(
             application_id=app.id,

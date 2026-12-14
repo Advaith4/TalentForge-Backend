@@ -280,7 +280,7 @@ def test_claim_verification_depth_and_phase_freeze(monkeypatch):
     # Mock start and answer
     monkeypatch.setitem(
         sys.modules,
-        "crew",
+        "src.ai.orchestration.interview",
         types.SimpleNamespace(
             run_interview_start=lambda **kwargs: {"question": "Intro question", "focus_area": "general", "focus_type": "general"},
             run_interview_answer=lambda **kwargs: {"next_question": "Next question", "evaluation": {"score": 7}, "focus_area": "FastAPI", "focus_type": "domain"}

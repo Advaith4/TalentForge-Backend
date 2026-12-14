@@ -2,11 +2,12 @@ import hashlib
 import json
 import logging
 import re
-from datetime import datetime
 from functools import cache, lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, ValidationError
+
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -369,7 +370,7 @@ def analyze_resume(resume_text: str, target_role: str = "") -> dict[str, Any]:
     llm_payload: dict[str, Any] | None = None
 
     try:
-        from crew import run_resume_analyzer
+        from src.ai.orchestration.resume import run_resume_analyzer
 
         llm_payload = run_resume_analyzer(resume_text, target_role)
     except Exception as exc:
@@ -474,7 +475,7 @@ def apply_fix(
             "section": issue.get("section", "resume"),
             "original": original,
             "improved": improved,
-            "applied_at": datetime.utcnow().isoformat(),
+            "applied_at": utc_now_naive().isoformat(),
         }
     )
 

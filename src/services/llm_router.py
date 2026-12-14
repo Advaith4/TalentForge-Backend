@@ -13,40 +13,60 @@ litellm.drop_params = True
 _original_completion = litellm.completion
 
 class APIKeyManager:
-    """Manages a pool of API keys, tracks health and rate limits."""
+    """Manages API key pools per provider, tracking health and rate limits."""
     def __init__(self):
-        self.keys = []
+        self.keys_by_provider = {"groq": [], "nvidia_nim": []}
         self.health = {}
         self.cooldown_until = {}
         self.lock = Lock()
         self._load_keys()
 
-    def _load_keys(self):
-        # Support dynamic GROQ keys like GROQ_API_KEY, GROQ_API_KEY_1, GROQ_API_KEY_2, etc.
-        for k, v in os.environ.items():
-            if k.startswith("GROQ_API_KEY") and v.strip():
-                if v not in self.keys:
-                    self.keys.append(v)
-                    self.health[v] = True
-                    self.cooldown_until[v] = 0.0
-        
-        if not self.keys:
-            logger.warning("No GROQ_API_KEY found in environment.")
-        else:
-            logger.info(f"Loaded {len(self.keys)} Groq API keys.")
+    @property
+    def keys(self) -> list[str]:
+        """Backward-compatible accessor for active/Groq key pool."""
+        return self.keys_by_provider.get(get_active_provider(), []) or self.keys_by_provider["groq"]
 
-    def get_healthy_key(self) -> str:
+    def _register_key(self, provider: str, value: str):
+        val = value.strip()
+        if not val:
+            return
+        pool = self.keys_by_provider.setdefault(provider, [])
+        if val not in pool:
+            pool.append(val)
+            self.health[val] = True
+            self.cooldown_until[val] = 0.0
+
+    def _load_keys(self):
+        for k, v in os.environ.items():
+            if k.startswith("GROQ_API_KEY"):
+                self._register_key("groq", v)
+            elif k.startswith("NVIDIA_NIM_API_KEY"):
+                self._register_key("nvidia_nim", v)
+
+        if not self.keys_by_provider["nvidia_nim"] and not self.keys_by_provider["groq"]:
+            logger.warning("No NVIDIA_NIM_API_KEY or GROQ_API_KEY found in environment.")
+        else:
+            logger.info(
+                "Loaded %d NVIDIA NIM key(s) and %d Groq key(s).",
+                len(self.keys_by_provider["nvidia_nim"]),
+                len(self.keys_by_provider["groq"]),
+            )
+
+    def get_healthy_key(self, provider: str | None = None) -> str:
+        target = (provider or get_active_provider()).strip().lower()
+        pool = self.keys_by_provider.get(target, [])
         with self.lock:
             now = time.time()
-            # Restore healthy state for cooled down keys
-            for key in self.keys:
+            for key in pool:
                 if now >= self.cooldown_until.get(key, 0.0):
                     self.health[key] = True
-            
-            healthy = [k for k in self.keys if self.health.get(k, False)]
+
+            healthy = [k for k in pool if self.health.get(k, False)]
             if not healthy:
-                logger.warning("All keys are currently exhausted or on cooldown. Falling back to primary key.")
-                return self.keys[0] if self.keys else ""
+                if pool:
+                    logger.warning("All %s keys are on cooldown. Falling back to primary key.", target)
+                    return pool[0]
+                return ""
             return healthy[0]
 
     def mark_unhealthy(self, key: str, cooldown_seconds: float = 60.0):
@@ -56,6 +76,38 @@ class APIKeyManager:
             self.health[key] = False
             self.cooldown_until[key] = time.time() + cooldown_seconds
             logger.warning(f"Key ending with ...{key[-4:]} marked unhealthy. Cooldown for {cooldown_seconds}s.")
+
+
+def get_active_provider() -> str:
+    """Return the configured LLM provider ('nvidia_nim' or 'groq')."""
+    return (os.getenv("LLM_PROVIDER") or "nvidia_nim").strip().lower()
+
+
+def has_llm_api_key(provider: str | None = None) -> bool:
+    """Check whether at least one API key is configured for the active or given provider."""
+    target = (provider or get_active_provider()).strip().lower()
+    if target == "nvidia_nim":
+        return bool(os.getenv("NVIDIA_NIM_API_KEY", "").strip() or key_manager.keys_by_provider["nvidia_nim"])
+    if target == "groq":
+        return bool(os.getenv("GROQ_API_KEY", "").strip() or key_manager.keys_by_provider["groq"])
+    return False
+
+
+def get_completion_model(provider: str | None = None, model: str | None = None) -> str:
+    """Resolve the LiteLLM model identifier for the active provider."""
+    active_provider = (provider or get_active_provider()).strip().lower()
+    if active_provider == "nvidia_nim":
+        model_name = (model or os.getenv("NVIDIA_NIM_MODEL") or "meta/llama-3.1-8b-instruct").strip()
+        if not model_name.startswith("nvidia_nim/"):
+            model_name = f"nvidia_nim/{model_name}"
+        return model_name
+    if active_provider == "groq":
+        model_name = (model or os.getenv("MODEL_NAME") or "llama-3.1-8b-instant").strip()
+        if not model_name.startswith("groq/"):
+            model_name = f"groq/{model_name}"
+        return model_name
+    raise ValueError(f"Unknown provider: {active_provider}")
+
 
 key_manager = APIKeyManager()
 
@@ -68,14 +120,19 @@ def _routed_completion(*args, **kwargs):
         for msg in kwargs["messages"]:
             msg.pop("cache_breakpoint", None)
 
-    max_retries = max(1, len(key_manager.keys))
+    model_str = str(kwargs.get("model") or (args[0] if args else "")).lower()
+    provider = "nvidia_nim" if model_str.startswith("nvidia_nim/") else "groq"
+    if provider == "nvidia_nim" and not kwargs.get("api_base"):
+        kwargs["api_base"] = os.getenv("NVIDIA_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1")
+
+    max_retries = max(1, len(key_manager.keys_by_provider.get(provider, [])))
     last_exc = None
 
-    for attempt in range(max_retries):
-        key = key_manager.get_healthy_key()
+    for _attempt in range(max_retries):
+        key = key_manager.get_healthy_key(provider)
         if key:
             kwargs["api_key"] = key
-            
+
         try:
             return _original_completion(*args, **kwargs)
         except Exception as e:
@@ -85,7 +142,6 @@ def _routed_completion(*args, **kwargs):
                 logger.warning(f"Rate limit or 429 hit on key ...{key[-4:] if key else 'None'}. Marking unhealthy.")
                 key_manager.mark_unhealthy(key, cooldown_seconds=60.0)
             else:
-                # If it's a non-rate-limit error (e.g., bad request, auth error), just raise it immediately
                 raise e
 
     logger.error("All available LLM keys exhausted or failed due to rate limits.")
@@ -94,23 +150,27 @@ def _routed_completion(*args, **kwargs):
 # Apply global monkey-patch
 litellm.completion = _routed_completion
 
-def get_llm(temperature=0.5, provider="groq", model=None):
+def get_llm(temperature=0.5, provider=None, model=None):
     """
     Returns a configured CrewAI LLM using the centralized router logic.
-    Provider abstraction added for future NVIDIA NIM support.
+    Supports NVIDIA NIM and Groq providers.
     """
-    if provider == "groq":
-        model_name = model or "groq/llama-3.1-8b-instant"
-        if not model_name.startswith("groq/"):
-            model_name = f"groq/{model_name}"
+    active_provider = (provider or get_active_provider()).strip().lower()
+    model_name = get_completion_model(provider=active_provider, model=model)
+
+    if active_provider == "nvidia_nim":
         return LLM(
             model=model_name,
             temperature=temperature,
-            api_key=os.getenv("GROQ_API_KEY", "dummy"), # Actual api_key is injected in _routed_completion
+            api_key=key_manager.get_healthy_key("nvidia_nim") or os.getenv("NVIDIA_NIM_API_KEY", "dummy"),
+            base_url=os.getenv("NVIDIA_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1"),
             timeout=25.0,
         )
-    elif provider == "nvidia_nim":
-        # Placeholder for NVIDIA NIM integration
-        raise NotImplementedError("NVIDIA NIM support not yet implemented.")
-    else:
-        raise ValueError(f"Unknown provider: {provider}")
+    if active_provider == "groq":
+        return LLM(
+            model=model_name,
+            temperature=temperature,
+            api_key=key_manager.get_healthy_key("groq") or os.getenv("GROQ_API_KEY", "dummy"),
+            timeout=25.0,
+        )
+    raise ValueError(f"Unknown provider: {active_provider}")

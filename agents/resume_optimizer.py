@@ -6,7 +6,7 @@ from src.services.llm_router import get_llm
 load_dotenv()
 
 def create_resume_optimizer():
-    llm = get_llm(temperature=0.15, provider="groq", model="llama-3.3-70b-versatile")
+    llm = get_llm(temperature=0.15)
 
     return Agent(
         role="Resume Analyzer",
@@ -23,7 +23,7 @@ def create_resume_optimizer():
     )
 
 def create_resume_rewriter():
-    llm = get_llm(temperature=0.15, provider="groq", model="llama-3.3-70b-versatile")
+    llm = get_llm(temperature=0.15)
     return Agent(
         role="Resume Rewriter",
         goal="Rewrite weak resume bullet points to improve impact, clarity, and ATS compatibility.",

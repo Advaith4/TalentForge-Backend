@@ -85,8 +85,7 @@ def test_dockerfile_configuration():
     assert dockerfile_path.exists(), "Dockerfile must exist"
 
     content = dockerfile_path.read_text(encoding="utf-8")
-    # Check multi-stage builds
-    assert "FROM node:20-alpine AS frontend-builder" in content
+    # Check multi-stage backend builds
     assert "FROM python:3.10-slim AS python-builder" in content
     assert "FROM python:3.10-slim AS runner" in content
 
@@ -131,7 +130,6 @@ def test_generate_deployment_evidence():
         "status": "READY_FOR_DEPLOYMENT",
         "containerization": {
             "multi_stage": True,
-            "frontend_builder": "node:20-alpine",
             "backend_builder": "python:3.10-slim",
             "runtime_base": "python:3.10-slim",
             "non_root_user": "appuser (UID 1000)",

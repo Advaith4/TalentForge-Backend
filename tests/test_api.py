@@ -458,7 +458,7 @@ def test_candidate_can_start_and_answer_mock_interview(monkeypatch):
     monkeypatch.setattr("src.api.routes.mock_interview.run_interview_answer", fake_answer)
     monkeypatch.setitem(
         sys.modules,
-        "crew",
+        "src.ai.orchestration.interview",
         types.SimpleNamespace(run_interview_start=fake_start, run_interview_answer=fake_answer),
     )
 
@@ -527,7 +527,7 @@ def test_resume_aware_interview_uses_latest_application_resume(monkeypatch):
 
     monkeypatch.setitem(
         sys.modules,
-        "crew",
+        "src.ai.orchestration.interview",
         types.SimpleNamespace(run_interview_start=fake_start, run_interview_answer=lambda **kwargs: {}),
     )
 

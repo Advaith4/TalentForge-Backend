@@ -62,8 +62,10 @@ REQUIRED JSON SCHEMA:
     ]
 
     try:
+        from src.services.llm_router import get_completion_model
+
         response = litellm.completion(
-            model="groq/llama-3.1-8b-instant",
+            model=get_completion_model(),
             messages=messages,
             response_format={"type": "json_object"},
             temperature=0.3,

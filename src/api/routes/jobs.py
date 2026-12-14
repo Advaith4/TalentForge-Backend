@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,6 +9,7 @@ from src.api.dependencies import require_roles
 from src.database.connection import get_session
 from src.models import CandidateApplication, JobPosting, User
 from src.services.rag.sync_service import RAGSyncService
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 logger = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def create_job(
         experience_required=req.experience_required.strip(),
         status=JOB_STATUS_OPEN,
         created_by=current_user.id,
-        created_at=datetime.utcnow(),
+        created_at=utc_now_naive(),
     )
     session.add(job)
     session.commit()

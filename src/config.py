@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -10,8 +12,12 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     # --- AI Keys ---
+    LLM_PROVIDER: str = "nvidia_nim"
     GROQ_API_KEY: str = ""
     MODEL_NAME: str = "llama-3.1-8b-instant"
+    NVIDIA_NIM_API_KEY: str = ""
+    NVIDIA_NIM_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_NIM_MODEL: str = "meta/llama-3.1-8b-instruct"
 
     # --- Database ---
     DATABASE_URL: str = ""
@@ -21,14 +27,21 @@ class Settings(BaseSettings):
     PGSSLMODE: str = "require"
     DATABASE_CONNECT_TIMEOUT: int = 10
     AUTO_CREATE_DB_SCHEMA: bool = True
+    DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
 
     # --- JWT ---
     SECRET_KEY: str = "change-me-in-production-min-32-chars!!"
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    AUTH_THROTTLE_ENABLED: bool = True
 
     # --- CORS ---
-    ALLOWED_ORIGINS: list[str] = ["http://localhost:8000", "http://127.0.0.1:8000"]
+    ALLOWED_ORIGINS: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000",
+    ]
     # --- DB pool tuning (override via env) ---
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 5

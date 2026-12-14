@@ -2,7 +2,6 @@
   "status": "READY_FOR_DEPLOYMENT",
   "containerization": {
     "multi_stage": true,
-    "frontend_builder": "node:20-alpine",
     "backend_builder": "python:3.10-slim",
     "runtime_base": "python:3.10-slim",
     "non_root_user": "appuser (UID 1000)",

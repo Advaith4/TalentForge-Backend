@@ -89,16 +89,16 @@ class RAGChatService:
         provider = os.getenv("RAG_ANSWER_PROVIDER", "llm").strip().lower()
         if provider in {"extractive", "none", "off"}:
             return None
-        if not os.getenv("GROQ_API_KEY"):
-            return None
         try:
             import litellm
 
-            import src.services.llm_router  # noqa: F401 - installs project LiteLLM routing
+            from src.services.llm_router import get_completion_model, has_llm_api_key
 
-            model = os.getenv("RAG_ANSWER_MODEL", os.getenv("MODEL_NAME", "llama-3.1-8b-instant"))
-            if not model.startswith("groq/"):
-                model = f"groq/{model}"
+            if not has_llm_api_key():
+                return None
+
+            custom_model = os.getenv("RAG_ANSWER_MODEL")
+            model = get_completion_model(model=custom_model) if custom_model else get_completion_model()
             response = litellm.completion(
                 model=model,
                 messages=[

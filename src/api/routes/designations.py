@@ -1,4 +1,3 @@
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -7,6 +6,7 @@ from sqlmodel import Session, select
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
 from src.models import Department, Designation, User
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/designations", tags=["designations"])
 
@@ -75,7 +75,7 @@ def update_designation(
         raise HTTPException(status_code=404, detail="Designation not found.")
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(desig, k, v)
-    desig.updated_at = datetime.utcnow()
+    desig.updated_at = utc_now_naive()
     session.add(desig)
     session.commit()
     session.refresh(desig)
@@ -91,7 +91,7 @@ def archive_designation(
     if not desig:
         raise HTTPException(status_code=404, detail="Designation not found.")
     desig.is_active = False
-    desig.updated_at = datetime.utcnow()
+    desig.updated_at = utc_now_naive()
     session.add(desig)
     session.commit()
     return {"ok": True}

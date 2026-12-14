@@ -49,7 +49,6 @@ def create_db_and_tables() -> None:
         SQLModel.metadata.create_all(engine)
     _ensure_user_role_column()
     _ensure_user_active_column()
-    _ensure_default_admin()
     _ensure_application_ai_analysis_table()
     _ensure_resume_lab_columns()
     _ensure_interview_context_columns()
@@ -66,6 +65,8 @@ def create_db_and_tables() -> None:
     _ensure_company_documents_table()
     _ensure_phase1_agentic_columns_and_tables()
     _ensure_human_evaluations_table()
+    _ensure_llmops_traces_table()
+    _ensure_pgvector_rag_table()
 
 
 def _ensure_user_role_column() -> None:
@@ -132,39 +133,6 @@ def _ensure_postgres_user_active_column() -> None:
         for statement in statements:
             session.exec(text(statement))
         session.commit()
-
-
-def _ensure_default_admin() -> None:
-    """Bootstrap a default admin user if no admin user exists with username 'admin'."""
-    try:
-        from sqlmodel import select
-
-        from src.core.security import hash_password
-        from src.models import User
-
-        with Session(engine) as session:
-            existing_admin = session.exec(select(User).where(User.username == "admin")).first()
-            if existing_admin:
-                if existing_admin.role != "admin" or not getattr(existing_admin, "is_active", True):
-                    existing_admin.role = "admin"
-                    existing_admin.is_active = True
-                    existing_admin.hashed_password = hash_password("admin123")
-                    session.add(existing_admin)
-                    session.commit()
-                    logger.info("Updated existing 'admin' user to admin role and reset password to admin123.")
-            else:
-                new_admin = User(
-                    username="admin",
-                    hashed_password=hash_password("admin123"),
-                    role="admin",
-                    is_active=True
-                )
-                session.add(new_admin)
-                session.commit()
-                logger.info("Bootstrapped default admin user: admin/admin123")
-    except Exception as exc:
-        logger.warning("Default admin bootstrapping failed: %s", exc)
-
 
 
 def _ensure_application_ai_analysis_table() -> None:
@@ -863,5 +831,60 @@ def _ensure_human_evaluations_table() -> None:
                 conn.execute(text(statement))
     except Exception as exc:
         logger.warning(f"Could not verify human_evaluations table: {exc}")
+
+
+def _ensure_llmops_traces_table() -> None:
+    """Ensure llmops_traces table exists across SQLite and Postgres."""
+    try:
+        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+            SQLModel.metadata.create_all(engine)
+        else:
+            statement = """
+            CREATE TABLE IF NOT EXISTS llmops_traces (
+                id SERIAL PRIMARY KEY,
+                timestamp TIMESTAMP WITHOUT TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+                request_id VARCHAR(120) NOT NULL,
+                user_id VARCHAR(64) DEFAULT NULL,
+                agent VARCHAR(120) NOT NULL,
+                tool VARCHAR(255) DEFAULT NULL,
+                latency_ms FLOAT DEFAULT 0.0,
+                input_tokens INTEGER DEFAULT 0,
+                output_tokens INTEGER DEFAULT 0,
+                status VARCHAR(80) DEFAULT 'SUCCESS',
+                details_json TEXT DEFAULT '{}'
+            )
+            """
+            with engine.begin() as conn:
+                conn.execute(text(statement))
+    except Exception as exc:
+        logger.warning(f"Could not verify llmops_traces table: {exc}")
+
+
+def _ensure_pgvector_rag_table() -> None:
+    """Ensure pgvector extension and rag_chunks table exist on PostgreSQL."""
+    if not _db_url.startswith("postgresql"):
+        return
+    try:
+        statements = [
+            "CREATE EXTENSION IF NOT EXISTS vector",
+            """
+            CREATE TABLE IF NOT EXISTS rag_chunks (
+                id TEXT NOT NULL,
+                collection_name TEXT NOT NULL,
+                content TEXT NOT NULL,
+                embedding vector(384) NOT NULL,
+                metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                PRIMARY KEY (collection_name, id)
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS idx_rag_chunks_collection ON rag_chunks(collection_name)",
+            "CREATE INDEX IF NOT EXISTS idx_rag_chunks_embedding_cosine ON rag_chunks USING hnsw (embedding vector_cosine_ops)",
+        ]
+        with engine.begin() as conn:
+            for stmt in statements:
+                conn.execute(text(stmt))
+    except Exception as exc:
+        logger.warning(f"Could not verify pgvector rag_chunks table: {exc}")
 
 

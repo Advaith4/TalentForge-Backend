@@ -7,7 +7,6 @@ GET  /api/interview/sessions/{id} – get full message history of a session
 """
 import json
 import logging
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter
@@ -28,6 +27,7 @@ from src.services.interview_status import (
     PHASE_SEQUENCE_V2,
     PHASE_TURN_TARGETS_V2,
 )
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/interview", tags=["interview"])
@@ -250,7 +250,7 @@ def _get_or_create_memory(db: Session, user_id: int) -> CareerCoachMemory:
     memory = db.exec(select(CareerCoachMemory).where(CareerCoachMemory.user_id == user_id)).first()
     if memory:
         return memory
-    now = datetime.utcnow()
+    now = utc_now_naive()
     memory = CareerCoachMemory(user_id=user_id, created_at=now, updated_at=now)
     db.add(memory)
     db.commit()
@@ -284,7 +284,7 @@ def _save_messages(db: Session, session_token: str, messages: list, avg_score: f
     if rec:
         rec.messages = json.dumps(messages)
         rec.avg_score = avg_score
-        rec.updated_at = datetime.utcnow()
+        rec.updated_at = utc_now_naive()
         db.add(rec)
         db.commit()
 
@@ -300,7 +300,7 @@ def _save_session_state(db: Session, session_token: str, state: dict[str, Any], 
     rec.training_mode = _normalize_training_mode(state.get("training_mode", rec.training_mode))
     rec.interviewer_persona = _normalize_persona(state.get("interviewer_persona", rec.interviewer_persona))
     rec.personalization_context = json.dumps(state.get("personalization_context", {}))
-    rec.updated_at = datetime.utcnow()
+    rec.updated_at = utc_now_naive()
     db.add(rec)
     db.commit()
 
@@ -343,7 +343,7 @@ def _notify_hr(session: Session, title: str, message: str, event_type: str, rela
 
 
 def _upsert_weak_area_counts(existing: list[dict[str, Any]], areas: list[str]) -> list[dict[str, Any]]:
-    now = datetime.utcnow().isoformat()
+    now = utc_now_naive().isoformat()
     by_area = {str(item.get("area", "")).lower(): dict(item) for item in existing if item.get("area")}
     for area in areas:
         label = _recurring_area_label(area)
@@ -374,7 +374,7 @@ def _update_coach_memory(
     trend = _safe_json_load(memory.score_trend, [])
     if score is not None:
         trend.append({
-            "date": datetime.utcnow().isoformat(),
+            "date": utc_now_naive().isoformat(),
             "score": score,
             "difficulty": state.get("difficulty"),
             "focus_area": focus_area,
@@ -386,7 +386,7 @@ def _update_coach_memory(
     session_history = _safe_json_load(memory.session_history, [])
     summary = {
         "session_token": state.get("session_token"),
-        "date": datetime.utcnow().isoformat(),
+        "date": utc_now_naive().isoformat(),
         "role": state.get("role"),
         "difficulty": state.get("difficulty"),
         "training_mode": context.get("training_mode", state.get("training_mode", "adaptive")),
@@ -409,7 +409,7 @@ def _update_coach_memory(
     memory.avg_answer_score = round(sum(scored) / len(scored), 2) if scored else memory.avg_answer_score
     memory.preferred_persona = _normalize_persona(context.get("interviewer_persona", memory.preferred_persona))
     memory.preferred_training_mode = context.get("training_mode", memory.preferred_training_mode)
-    memory.updated_at = datetime.utcnow()
+    memory.updated_at = utc_now_naive()
     db.add(memory)
     db.commit()
     db.refresh(memory)
@@ -833,7 +833,7 @@ def _generate_daily_plan(memory: CareerCoachMemory, resume_analysis: dict[str, A
         })
 
     plan = {
-        "date": datetime.utcnow().date().isoformat(),
+        "date": utc_now_naive().date().isoformat(),
         "headline": "Today, train the weakness that keeps repeating.",
         "coach_note": f"Focus on {weakest_area}. Keep answers concise, specific, and evidence-backed.",
         "target_score": min(10, max(6, int((latest_score or 5) + 1))),
@@ -845,7 +845,7 @@ def _generate_daily_plan(memory: CareerCoachMemory, resume_analysis: dict[str, A
         },
     }
     memory.daily_plan = json.dumps(plan)
-    memory.updated_at = datetime.utcnow()
+    memory.updated_at = utc_now_naive()
     return plan
 
 
