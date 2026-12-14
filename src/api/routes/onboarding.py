@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -18,6 +18,7 @@ from src.models import (
     OnboardingTemplate,
     User,
 )
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/onboarding", tags=["onboarding"])
 
@@ -243,7 +244,7 @@ def create_template(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr")),
 ):
-    now = datetime.utcnow()
+    now = utc_now_naive()
     template = OnboardingTemplate(
         name=body.name.strip(),
         description=body.description.strip(),
@@ -306,7 +307,7 @@ def update_template(
                 )
             )
             
-    template.updated_at = datetime.utcnow()
+    template.updated_at = utc_now_naive()
     session.add(template)
     session.commit()
     session.refresh(template)
@@ -323,7 +324,7 @@ def archive_template(
     if not template:
         raise HTTPException(status_code=404, detail="Onboarding template not found.")
     template.is_active = False
-    template.updated_at = datetime.utcnow()
+    template.updated_at = utc_now_naive()
     session.add(template)
     session.commit()
     return {"ok": True}
@@ -346,7 +347,7 @@ def add_template_task(
         is_required=body.required,
         order_index=body.display_order,
     )
-    template.updated_at = datetime.utcnow()
+    template.updated_at = utc_now_naive()
     session.add(task)
     session.add(template)
     session.commit()
@@ -418,7 +419,7 @@ def assign_template(
     if duplicate:
         raise HTTPException(status_code=409, detail="This employee already has an active plan for this template.")
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     plan = EmployeeOnboarding(
         employee_id=employee.id,
         template_id=template.id,
@@ -512,7 +513,7 @@ def update_plan_task(
     employee = session.get(Employee, plan.employee_id)
     _assert_plan_access(current_user, employee)
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     task.status = body.status
     task.notes = body.notes.strip()
     task.completed_at = now if body.status == "Completed" else None

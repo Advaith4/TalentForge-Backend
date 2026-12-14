@@ -2,6 +2,8 @@ from datetime import datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class Resume(SQLModel, table=True):
     """Latest resume text and interactive Resume Lab state for a user."""
@@ -15,8 +17,8 @@ class Resume(SQLModel, table=True):
     parsed_resume: str | None = None
     last_analysis: str | None = None
     applied_fixes: str = Field(default="[]")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class JobApplication(SQLModel, table=True):
@@ -30,7 +32,7 @@ class JobApplication(SQLModel, table=True):
     job_description_url: str | None = Field(default=None, max_length=500)
     status: str = Field(default="Bookmarked", max_length=50)
     tailored_resume_bullets: str | None = None  # JSON array stored as text
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class JobPosting(SQLModel, table=True):
@@ -45,7 +47,7 @@ class JobPosting(SQLModel, table=True):
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
     status: str = Field(default="OPEN", max_length=20, index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
     created_by: int = Field(foreign_key="users.id", index=True)
 
 
@@ -57,7 +59,7 @@ class CandidateApplication(SQLModel, table=True):
     candidate_user_id: int = Field(foreign_key="users.id", index=True)
     job_id: int = Field(foreign_key="job_postings.id", index=True)
     resume_text: str
-    application_date: datetime = Field(default_factory=datetime.utcnow)
+    application_date: datetime = Field(default_factory=utc_now_naive)
     status: str = Field(default="Applied", max_length=30, index=True)
 
 
@@ -86,5 +88,5 @@ class ApplicationAIAnalysis(SQLModel, table=True):
     hitl_status: str = Field(default="pending", max_length=30)
     hitl_reviewed_by: int | None = Field(default=None, foreign_key="users.id")
     hitl_reviewed_at: datetime | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)

@@ -1,7 +1,6 @@
 import json
 import logging
 import uuid
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -29,6 +28,7 @@ from src.services.interview_core import (
     _sessions,
     _update_coach_memory,
 )
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/mock-interview", tags=["mock-interview"])
@@ -74,7 +74,7 @@ def start_mock_interview(
                 if resume:
                     resume.last_analysis = dumps_json(analysis)
                     resume.parsed_resume = dumps_json(parse_resume(resume_text))
-                    resume.updated_at = datetime.utcnow()
+                    resume.updated_at = utc_now_naive()
                     db.add(resume)
                     db.commit()
             
@@ -159,7 +159,7 @@ def start_mock_interview(
     first_msg = {
         "role": "ai",
         "content": question,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": utc_now_naive().isoformat(),
         "focus_area": context["current_focus_area"],
         "focus_type": focus_type,
         "interviewer_signal": first.get("interviewer_signal", ""),
@@ -281,7 +281,7 @@ def submit_mock_answer(
     state["messages"].append({
         "role": "user",
         "content": req.answer,
-        "timestamp": datetime.utcnow().isoformat()
+        "timestamp": utc_now_naive().isoformat()
     })
 
     context = state.get("personalization_context", {})
@@ -378,7 +378,7 @@ def submit_mock_answer(
         "role": "feedback",
         "content": _format_feedback_message(eval_data, focus_area),
         "score": eval_data.get("score", 5),
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": utc_now_naive().isoformat(),
         "raw_eval": eval_data
     }
     state["messages"].append(feedback_msg)
@@ -408,7 +408,7 @@ def submit_mock_answer(
     ai_msg = {
         "role": "ai",
         "content": next_q,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": utc_now_naive().isoformat(),
         "focus_area": focus_area,
         "phase": current_phase,
     }

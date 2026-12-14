@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from fastapi import HTTPException
@@ -23,6 +23,7 @@ from src.models import (
 )
 from src.resume_lab import parse_resume
 from src.services.recruitment_ai import application_payload
+from src.shared.time import utc_now_naive
 
 from .schemas import HireApplicationReq
 
@@ -42,7 +43,7 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
     employee = session.exec(select(Employee).where(Employee.user_id == candidate.id)).first()
     parsed = parse_resume(application.resume_text)
     skills = ", ".join(parsed.get("skills", [])) or job.required_skills or ""
-    now = datetime.utcnow()
+    now = utc_now_naive()
 
     candidate.role = "employee"
     candidate.target_role = req.designation.strip() or job.title

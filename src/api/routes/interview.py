@@ -11,7 +11,6 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -47,6 +46,7 @@ from src.services.interview_status import (
     has_completed_required_turns,
     next_phase_for_completed_turn,
 )
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/interview", tags=["interview"])
@@ -99,7 +99,7 @@ class ViolationReq(BaseModel):
     severity: str = Field(default="medium", max_length=20)
 
 def _utc_iso() -> str:
-    return datetime.utcnow().isoformat() + "Z"
+    return utc_now_naive().isoformat() + "Z"
 
 
 def _log_perf(metric: str, started: float, **fields: Any) -> None:
@@ -381,7 +381,7 @@ def _enqueue_hiring_intelligence_if_needed(
         logger.info("hiring_intelligence_enqueue_skipped session_id=%s reason=already_analyzing", rec.id)
         return False
     rec.status = INTERVIEW_STATUS_ANALYZING
-    rec.updated_at = datetime.utcnow()
+    rec.updated_at = utc_now_naive()
     db.add(rec)
     db.commit()
     from src.services.hiring_intelligence import compile_hiring_intelligence
@@ -475,7 +475,7 @@ def start_interview(
         if resume:
             resume.last_analysis = dumps_json(analysis)
             resume.parsed_resume = dumps_json(parse_resume(resume_text))
-            resume.updated_at = datetime.utcnow()
+            resume.updated_at = utc_now_naive()
             db.add(resume)
             db.commit()
 
@@ -523,7 +523,7 @@ def start_interview(
     first_msg = {
         "role": "ai",
         "content": question,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": utc_now_naive().isoformat(),
         "focus_area": context["current_focus_area"],
         "focus_type": focus_type,
         "source": "resume_lab",
@@ -633,7 +633,7 @@ def record_proctoring_violation(
     new_violation = {
         "type": req.violation_type,
         "detail": req.detail,
-        "timestamp": datetime.utcnow().isoformat(),
+        "timestamp": utc_now_naive().isoformat(),
         "duration_ms": max(0, int(req.duration_ms or 0)),
         "severity": req.severity if req.severity in ("low", "medium", "high") else "medium",
     }
@@ -662,7 +662,7 @@ def record_proctoring_violation(
         except Exception as e:
             logger.error("Failed to notify HR about interview cancellation: %s", e)
 
-    rec.updated_at = datetime.utcnow()
+    rec.updated_at = utc_now_naive()
     db.add(rec)
     db.commit()
     db.refresh(rec)
@@ -967,7 +967,7 @@ def _submit_answer_impl(
     state["current_question"] = next_q
     state["personalization_context"] = context
 
-    now = datetime.utcnow().isoformat()
+    now = utc_now_naive().isoformat()
     # Normalize and repair evaluator output into the strict schema
     normalized_eval = _normalize_and_repair_evaluation(raw_eval, context.get("current_focus_area", ""))
     feedback = _format_feedback_message(

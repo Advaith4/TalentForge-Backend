@@ -1,4 +1,3 @@
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -7,6 +6,7 @@ from sqlmodel import Session, select
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
 from src.models import Department, User
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/departments", tags=["departments"])
 
@@ -63,7 +63,7 @@ def update_department(dept_id: int, body: DepartmentUpdate, session: Session = D
         raise HTTPException(status_code=404, detail="Department not found.")
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(dept, k, v)
-    dept.updated_at = datetime.utcnow()
+    dept.updated_at = utc_now_naive()
     session.add(dept)
     session.commit()
     session.refresh(dept)
@@ -75,7 +75,7 @@ def deactivate_department(dept_id: int, session: Session = Depends(get_session),
     if not dept:
         raise HTTPException(status_code=404, detail="Department not found.")
     dept.is_active = False
-    dept.updated_at = datetime.utcnow()
+    dept.updated_at = utc_now_naive()
     session.add(dept)
     session.commit()
     return {"ok": True}

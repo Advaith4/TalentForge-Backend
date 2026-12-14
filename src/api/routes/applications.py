@@ -1,5 +1,4 @@
 import logging
-from datetime import datetime
 from typing import Any
 
 from fastapi import (
@@ -35,6 +34,7 @@ from src.services.recruitment_ai import (
     rank_applications_for_job,
 )
 from src.services.resume_upload import extract_resume_text
+from src.shared.time import utc_now_naive
 from utils.resume_parser import extract_text_from_pdf
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,7 @@ async def apply_to_job(
         candidate_user_id=current_user.id,
         job_id=job.id,
         resume_text=resume_text,
-        application_date=datetime.utcnow(),
+        application_date=utc_now_naive(),
         status="Applied",
     )
     session.add(application)
@@ -319,7 +319,7 @@ def submit_hitl_decision(
             application.status = "shortlisted"
 
     analysis.hitl_reviewed_by = current_user.id
-    analysis.hitl_reviewed_at = datetime.utcnow()
+    analysis.hitl_reviewed_at = utc_now_naive()
     analysis.validator_notes = f"HR Reviewer ({current_user.username}): {body.notes}" if body.notes else analysis.validator_notes
 
     # Write audit log
@@ -406,7 +406,7 @@ def submit_human_evaluation(
         composite_rating=composite,
         feedback_notes=body.feedback_notes or "",
         decision_override=body.decision_override or "agreed",
-        created_at=datetime.utcnow(),
+        created_at=utc_now_naive(),
     )
     session.add(evaluation)
     session.commit()

@@ -8,7 +8,6 @@ Not lie detection — only evaluates whether skills were demonstrated during int
 import json
 import logging
 import re
-from datetime import datetime
 from typing import Any
 
 from sqlmodel import Session, select
@@ -20,6 +19,7 @@ from src.models import (
     JobPosting,
     Resume,
 )
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -370,7 +370,7 @@ def _upsert_report(
     payload: dict[str, Any],
     existing: CandidateCredibilityReport | None,
 ) -> CandidateCredibilityReport:
-    now = datetime.utcnow()
+    now = utc_now_naive()
     report = existing or CandidateCredibilityReport(
         candidate_id=interview_session.user_id,
         session_id=interview_session.id,

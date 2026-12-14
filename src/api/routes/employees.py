@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -33,6 +33,7 @@ from src.services.workforce.projections import (
     _leave_payload,
     _today_attendance,
 )
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/employees", tags=["employees"])
 logger = logging.getLogger(__name__)
@@ -297,7 +298,7 @@ def analyze_my_skill_gap(
 ):
     employee = _get_employee_for_user(session, current_user.id)
     payload = analyze_skill_gap(employee, req.role_expectations)
-    now = datetime.utcnow()
+    now = utc_now_naive()
     record = SkillGapAnalysis(
         employee_id=employee.id,
         user_id=current_user.id,

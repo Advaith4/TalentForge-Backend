@@ -1,4 +1,3 @@
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,7 +18,12 @@ from src.models import (
     HRNotification,
     User,
 )
-from src.shared.file_validation import MAX_DOCUMENT_BYTES, safe_filename, validate_document
+from src.shared.file_validation import (
+    MAX_DOCUMENT_BYTES,
+    safe_filename,
+    validate_document,
+)
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
@@ -212,7 +216,7 @@ def update_candidate_profile(body: CandidateProfileReq, session: Session = Depen
         data["date_of_birth"] = _parse_date(data.pop("date_of_birth", None))
     for key, value in data.items():
         setattr(profile, key, value.strip() if isinstance(value, str) else value)
-    profile.updated_at = datetime.utcnow()
+    profile.updated_at = utc_now_naive()
     session.add(profile)
     session.commit()
     payload = _candidate_payload(session, profile)
@@ -231,7 +235,7 @@ def update_employee_profile_completion(body: EmployeeProfileReq, session: Sessio
         setattr(profile, key, value.strip() if isinstance(value, str) else value)
         if employee and key in {"phone", "address", "emergency_contact", "skills", "certifications"}:
             setattr(employee, key, value.strip() if isinstance(value, str) else value)
-    profile.updated_at = datetime.utcnow()
+    profile.updated_at = utc_now_naive()
     session.add(profile)
     if employee:
         session.add(employee)
@@ -364,7 +368,7 @@ def decide_document(kind: str, document_id: int, body: DocumentDecisionReq, sess
         raise HTTPException(status_code=404, detail="Document not found.")
     doc.verification_status = body.status
     doc.rejection_comment = body.rejection_comment.strip() if body.status == "Rejected" else ""
-    doc.reviewed_at = datetime.utcnow()
+    doc.reviewed_at = utc_now_naive()
     doc.reviewed_by = current_user.id
     session.add(doc)
 

@@ -2,6 +2,8 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class CandidateProfile(SQLModel, table=True):
     __tablename__ = "candidate_profiles"
@@ -30,8 +32,8 @@ class CandidateProfile(SQLModel, table=True):
     certifications: str = Field(default="", max_length=1000)
     is_complete: bool = Field(default=False)
     completion_percent: int = Field(default=0)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class EmployeeProfile(SQLModel, table=True):
@@ -53,8 +55,8 @@ class EmployeeProfile(SQLModel, table=True):
     completion_percent: int = Field(default=0)
     verification_status: str = Field(default="Pending Review", max_length=40)
     pre_populated: bool = Field(default=False)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class CandidateDocument(SQLModel, table=True):
@@ -68,7 +70,7 @@ class CandidateDocument(SQLModel, table=True):
     mime_type: str = Field(max_length=100, default="application/pdf")
     verification_status: str = Field(default="Pending Review", max_length=40)
     rejection_comment: str = Field(default="", max_length=1000)
-    uploaded_at: datetime = Field(default_factory=datetime.utcnow)
+    uploaded_at: datetime = Field(default_factory=utc_now_naive)
     reviewed_at: datetime | None = None
     reviewed_by: int | None = Field(default=None, foreign_key="users.id")
 
@@ -85,6 +87,6 @@ class EmployeeDocument(SQLModel, table=True):
     mime_type: str = Field(max_length=100, default="application/pdf")
     verification_status: str = Field(default="Pending Review", max_length=40)
     rejection_comment: str = Field(default="", max_length=1000)
-    uploaded_at: datetime = Field(default_factory=datetime.utcnow)
+    uploaded_at: datetime = Field(default_factory=utc_now_naive)
     reviewed_at: datetime | None = None
     reviewed_by: int | None = Field(default=None, foreign_key="users.id")

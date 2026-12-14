@@ -2,6 +2,8 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class OnboardingTemplate(SQLModel, table=True):
     """HR-created onboarding template with a set of tasks."""
@@ -11,8 +13,8 @@ class OnboardingTemplate(SQLModel, table=True):
     description: str = Field(default="", max_length=1000)
     is_active: bool = Field(default=True)
     created_by: int = Field(foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class OnboardingTask(SQLModel, table=True):
@@ -24,7 +26,7 @@ class OnboardingTask(SQLModel, table=True):
     description: str = Field(default="", max_length=1000)
     order_index: int = Field(default=0)
     is_required: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class EmployeeOnboarding(SQLModel, table=True):
@@ -38,8 +40,8 @@ class EmployeeOnboarding(SQLModel, table=True):
     due_date: date | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class EmployeeOnboardingTask(SQLModel, table=True):
@@ -54,8 +56,8 @@ class EmployeeOnboardingTask(SQLModel, table=True):
     status: str = Field(default="Pending", max_length=30)  # Pending, In Progress, Completed
     completed_at: datetime | None = None
     notes: str = Field(default="", max_length=500)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class TrainingProgram(SQLModel, table=True):
@@ -70,8 +72,8 @@ class TrainingProgram(SQLModel, table=True):
     difficulty: str = Field(default="Beginner", max_length=30)  # Beginner, Intermediate, Advanced
     status: str = Field(default="Draft", max_length=20)  # Draft, Active, Archived
     created_by: int = Field(foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class TrainingAssignment(SQLModel, table=True):
@@ -86,8 +88,8 @@ class TrainingAssignment(SQLModel, table=True):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     due_date: date | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class OnboardingRequiredDocument(SQLModel, table=True):
@@ -95,4 +97,4 @@ class OnboardingRequiredDocument(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     template_id: int = Field(foreign_key="onboarding_templates.id", index=True)
     document_type: str = Field(max_length=80)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)

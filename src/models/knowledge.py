@@ -2,6 +2,8 @@ from datetime import datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class CompanyDocument(SQLModel, table=True):
     __tablename__ = "company_documents"
@@ -10,8 +12,8 @@ class CompanyDocument(SQLModel, table=True):
     title: str = Field(max_length=255)
     filename: str = Field(max_length=255, index=True)
     content: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class LLMOpsTrace(SQLModel, table=True):
@@ -19,7 +21,7 @@ class LLMOpsTrace(SQLModel, table=True):
     __tablename__ = "llmops_traces"
 
     id: int | None = Field(default=None, primary_key=True)
-    timestamp: datetime = Field(default_factory=datetime.utcnow, index=True)
+    timestamp: datetime = Field(default_factory=utc_now_naive, index=True)
     request_id: str = Field(max_length=120, index=True)
     user_id: str | None = Field(default=None, max_length=64, index=True)
     agent: str = Field(max_length=120, index=True)

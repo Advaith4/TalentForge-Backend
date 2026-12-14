@@ -2,6 +2,8 @@ from datetime import datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class InterviewSession(SQLModel, table=True):
     """Persisted mock interview session with full chat history."""
@@ -32,8 +34,8 @@ class InterviewSession(SQLModel, table=True):
     timeline_replay: str | None = Field(default=None)
     benchmarking: str | None = Field(default=None)
 
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class MockInterviewSession(SQLModel, table=True):
@@ -60,8 +62,8 @@ class MockInterviewSession(SQLModel, table=True):
     weaknesses: str = Field(default="[]")
     improvement_recommendations: str = Field(default="[]")
 
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class CareerCoachMemory(SQLModel, table=True):
@@ -78,8 +80,8 @@ class CareerCoachMemory(SQLModel, table=True):
     preferred_training_mode: str = Field(default="adaptive", max_length=40)
     session_count: int = Field(default=0)
     avg_answer_score: float | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class CandidateCredibilityReport(SQLModel, table=True):
@@ -100,8 +102,8 @@ class CandidateCredibilityReport(SQLModel, table=True):
     status: str = Field(default="pending", max_length=30, index=True)
     error_message: str | None = None
     source: str = Field(default="fallback", max_length=40)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class InterviewIntelligenceReport(SQLModel, table=True):
@@ -126,8 +128,8 @@ class InterviewIntelligenceReport(SQLModel, table=True):
     resume_validation: str = Field(default="")
     source: str = Field(default="fallback", max_length=40)
     status: str = Field(default="analyzed", max_length=30, index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class HumanEvaluation(SQLModel, table=True):
@@ -144,4 +146,4 @@ class HumanEvaluation(SQLModel, table=True):
     composite_rating: float = Field(default=0.0, description="Average Likert score (1.0 - 5.0)")
     feedback_notes: str | None = Field(default="", max_length=2000)
     decision_override: str = Field(default="agreed", max_length=40)  # agreed, overridden_pass, overridden_reject
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)

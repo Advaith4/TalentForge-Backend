@@ -1,4 +1,3 @@
-from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -9,6 +8,7 @@ from src.database.connection import get_session
 from src.models import Resume, User
 from src.resume_lab import dumps_json, parse_resume
 from src.services.resume_upload import extract_resume_text
+from src.shared.time import utc_now_naive
 from utils.resume_parser import extract_text_from_pdf
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
@@ -22,7 +22,7 @@ async def upload_resume(
     resume_text = await extract_resume_text(file, extract_text_from_pdf)
     parsed = parse_resume(resume_text)
     resume = session.exec(select(Resume).where(Resume.user_id == current_user.id)).first()
-    now = datetime.utcnow()
+    now = utc_now_naive()
 
     if resume:
         resume.raw_text = resume_text

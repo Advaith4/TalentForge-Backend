@@ -2,6 +2,8 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.shared.time import utc_now_naive
+
 
 class Employee(SQLModel, table=True):
     """Employee profile created after a candidate is hired."""
@@ -38,11 +40,11 @@ class AttendanceRecord(SQLModel, table=True):
     employee_id: int = Field(foreign_key="employees.id", index=True)
     user_id: int = Field(foreign_key="users.id", index=True)
     work_date: date = Field(default_factory=date.today, index=True)
-    check_in: datetime = Field(default_factory=datetime.utcnow)
+    check_in: datetime = Field(default_factory=utc_now_naive)
     check_out: datetime | None = None
     status: str = Field(default="Checked In", max_length=30, index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class LeaveRequest(SQLModel, table=True):
@@ -59,8 +61,8 @@ class LeaveRequest(SQLModel, table=True):
     status: str = Field(default="Pending", max_length=30, index=True)
     manager_note: str | None = None
     decided_by: int | None = Field(default=None, foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class SkillGapAnalysis(SQLModel, table=True):
@@ -77,8 +79,8 @@ class SkillGapAnalysis(SQLModel, table=True):
     summary: str = Field(default="")
     source: str = Field(default="fallback", max_length=40)
     error_message: str | None = None
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class Department(SQLModel, table=True):
@@ -88,8 +90,8 @@ class Department(SQLModel, table=True):
     description: str = Field(default="", max_length=500)
     head_user_id: int | None = Field(default=None, foreign_key="users.id")
     is_active: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class Designation(SQLModel, table=True):
@@ -100,8 +102,8 @@ class Designation(SQLModel, table=True):
     level: int = Field(default=1)
     description: str = Field(default="", max_length=500)
     is_active: bool = Field(default=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class EmployeeLifecycleEvent(SQLModel, table=True):
@@ -112,7 +114,7 @@ class EmployeeLifecycleEvent(SQLModel, table=True):
     event_date: date = Field(default_factory=date.today)
     description: str = Field(default="", max_length=1000)
     created_by: int = Field(foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class EmployeeTicket(SQLModel, table=True):
@@ -127,8 +129,8 @@ class EmployeeTicket(SQLModel, table=True):
     status: str = Field(default="Open", max_length=30)
     assigned_to: int | None = Field(default=None, foreign_key="users.id")
     resolution_note: str | None = Field(default=None, max_length=2000)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
+    updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class SalaryHistory(SQLModel, table=True):
@@ -141,7 +143,7 @@ class SalaryHistory(SQLModel, table=True):
     reason: str = Field(default="", max_length=500)
     approved_by: int = Field(foreign_key="users.id")
     effective_date: date = Field(default_factory=date.today)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class PromotionHistory(SQLModel, table=True):
@@ -153,7 +155,7 @@ class PromotionHistory(SQLModel, table=True):
     promotion_date: date = Field(default_factory=date.today)
     reason: str = Field(default="", max_length=500)
     approved_by: int = Field(foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)
 
 
 class IncrementHistory(SQLModel, table=True):
@@ -166,4 +168,4 @@ class IncrementHistory(SQLModel, table=True):
     reason: str = Field(default="", max_length=500)
     effective_date: date = Field(default_factory=date.today)
     approved_by: int = Field(foreign_key="users.id")
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=utc_now_naive)

@@ -1,9 +1,10 @@
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
 from src.models import AttendanceRecord, LeaveRequest
+from src.shared.time import utc_now_naive
 
 from .projections import (
     _attendance_payload,
@@ -22,7 +23,7 @@ def check_in(session: Session, user_id: int):
     if existing and existing.check_out is not None:
         raise HTTPException(status_code=409, detail="Attendance is already completed for today.")
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     record = AttendanceRecord(
         employee_id=employee.id,
         user_id=user_id,
@@ -46,9 +47,9 @@ def check_out(session: Session, user_id: int):
     if record.check_out is not None:
         return {"success": True, "attendance": _attendance_payload(record)}
 
-    record.check_out = datetime.utcnow()
+    record.check_out = utc_now_naive()
     record.status = "Completed"
-    record.updated_at = datetime.utcnow()
+    record.updated_at = utc_now_naive()
     session.add(record)
     session.commit()
     session.refresh(record)
@@ -75,7 +76,7 @@ def submit_leave(req: LeaveCreateReq, session: Session, user_id: int):
             detail="A leave request for these dates is already pending or approved."
         )
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     leave = LeaveRequest(
         employee_id=employee.id,
         user_id=user_id,
@@ -100,7 +101,7 @@ def decide_leave_request(leave_id: int, req: LeaveDecisionReq, session: Session,
     leave.status = req.status
     leave.manager_note = req.manager_note.strip() or None
     leave.decided_by = user_id
-    leave.updated_at = datetime.utcnow()
+    leave.updated_at = utc_now_naive()
     session.add(leave)
     session.commit()
     session.refresh(leave)
