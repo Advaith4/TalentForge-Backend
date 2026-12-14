@@ -88,7 +88,7 @@ def test_first_answer_does_not_complete_interview(monkeypatch):
         }
 
     fake_crew = types.SimpleNamespace(run_interview_answer=fake_answer)
-    monkeypatch.setitem(sys.modules, "crew", fake_crew)
+    monkeypatch.setitem(sys.modules, "src.ai.orchestration.interview", fake_crew)
 
     candidate_token = _register(f"cand_{uuid.uuid4().hex[:8]}", "candidate")
     hr_token = _register(f"hr_{uuid.uuid4().hex[:8]}", "hr")
@@ -157,7 +157,7 @@ def test_official_interview_progresses_deterministically_and_is_idempotent(monke
             "new_difficulty": 5,
         }
 
-    monkeypatch.setitem(sys.modules, "crew", types.SimpleNamespace(run_interview_answer=fake_answer))
+    monkeypatch.setitem(sys.modules, "src.ai.orchestration.interview", types.SimpleNamespace(run_interview_answer=fake_answer))
     monkeypatch.setattr(interview_route, "_enqueue_hiring_intelligence_if_needed", lambda *args, **kwargs: True)
 
     username = f"cand_{uuid.uuid4().hex[:8]}"
@@ -296,7 +296,7 @@ def test_start_interview_for_application_and_violations(monkeypatch):
         run_interview_start=fake_start,
         run_interview_answer=lambda **kwargs: {}
     )
-    monkeypatch.setitem(sys.modules, "crew", fake_crew)
+    monkeypatch.setitem(sys.modules, "src.ai.orchestration.interview", fake_crew)
 
     candidate_token = _register(f"cand_{uuid.uuid4().hex[:8]}", "candidate")
     hr_token = _register(f"hr_{uuid.uuid4().hex[:8]}", "hr")

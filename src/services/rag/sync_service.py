@@ -12,6 +12,7 @@ from src.models import (
 )
 from src.services.rag.chroma_service import ChromaService
 from src.services.rag.embedding_service import EmbeddingService
+from src.shared.time import utc_now_naive
 
 logger = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ def _iso(value: Any) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
     if value is None:
-        return datetime.utcnow().isoformat()
+        return utc_now_naive().isoformat()
     return str(value)
 
 
@@ -109,7 +110,7 @@ class RAGSyncService:
             content,
             user_id=job.created_by,
             created_at=job.created_at,
-            updated_at=getattr(job, "updated_at", None) or datetime.utcnow(),
+            updated_at=getattr(job, "updated_at", None) or utc_now_naive(),
             metadata={"title": job.title, "department": job.department, "status": getattr(job, "status", "OPEN") or "OPEN"},
         )
 
@@ -144,7 +145,7 @@ class RAGSyncService:
             content,
             user_id=application.candidate_user_id,
             created_at=application.application_date,
-            updated_at=analysis.updated_at if analysis else datetime.utcnow(),
+            updated_at=analysis.updated_at if analysis else utc_now_naive(),
             metadata={"job_id": application.job_id, "analysis_id": analysis.id if analysis else None},
         )
 

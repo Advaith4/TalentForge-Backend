@@ -2,7 +2,6 @@ import concurrent.futures
 import json
 import logging
 import re
-from datetime import datetime
 from typing import Any
 
 from sqlmodel import Session, select
@@ -17,8 +16,13 @@ from src.models import (
 from src.resume_lab import parse_resume
 from src.services.planner_agent import plan_recruitment_workflow
 from src.services.validator_agent import validate_evaluation_payload
-from src.services.workflow_state import evaluate_routing_decision, RoutingDecision
-from src.tools.recruitment_tools import resume_parser_tool, skill_gap_tool, ats_scorer_tool
+from src.services.workflow_state import RoutingDecision, evaluate_routing_decision
+from src.shared.time import utc_now_naive
+from src.tools.recruitment_tools import (
+    ats_scorer_tool,
+    resume_parser_tool,
+    skill_gap_tool,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -445,7 +449,7 @@ def _upsert_analysis(
     payload: dict[str, Any],
     existing: ApplicationAIAnalysis | None,
 ) -> ApplicationAIAnalysis:
-    now = datetime.utcnow()
+    now = utc_now_naive()
     analysis = existing or ApplicationAIAnalysis(application_id=application.id, created_at=now)
     analysis.fit_score = _clamp_int(payload.get("fit_score"), 0)
     analysis.recommendation = str(payload.get("recommendation") or "Consider")[:40]
