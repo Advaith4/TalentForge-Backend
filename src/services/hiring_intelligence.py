@@ -280,8 +280,10 @@ Return ONLY valid JSON matching this exact structure:
         if os.getenv("INTERVIEW_ENABLE_LLM_SYNTHESIS", "1").lower() in ("1", "true", "yes"):
             llm_started = time.perf_counter()
             llm_start_iso = _utc_iso()
+            from src.services.llm_router import get_completion_model
+
             response = litellm.completion(
-                model="groq/llama-3.1-8b-instant",
+                model=get_completion_model(),
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
                 temperature=0.2,

@@ -10,8 +10,12 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     # --- AI Keys ---
+    LLM_PROVIDER: str = "nvidia_nim"
     GROQ_API_KEY: str = ""
     MODEL_NAME: str = "llama-3.1-8b-instant"
+    NVIDIA_NIM_API_KEY: str = ""
+    NVIDIA_NIM_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
+    NVIDIA_NIM_MODEL: str = "meta/llama-3.1-8b-instruct"
 
     # --- Database ---
     DATABASE_URL: str = ""

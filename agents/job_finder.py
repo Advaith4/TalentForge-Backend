@@ -13,7 +13,7 @@ def create_job_finder():
       Phase 1 — infer the best matching job roles from the resume.
       Phase 3 — format pre-fetched real search results into clean JSON.
     """
-    llm = get_llm(temperature=0.2, provider="groq", model="llama-3.1-8b-instant")
+    llm = get_llm(temperature=0.2)
 
     job_finder = Agent(
         role="Job Finder and Career Strategist",

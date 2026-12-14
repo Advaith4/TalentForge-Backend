@@ -8,8 +8,7 @@ from src.services.llm_router import get_llm
 load_dotenv()
 
 def create_recruitment_analyst():
-    model_name = settings.MODEL_NAME or "llama-3.1-8b-instant"
-    llm = get_llm(temperature=0.15, provider="groq", model=model_name)
+    llm = get_llm(temperature=0.15)
 
     return Agent(
         role="Recruitment Intelligence Analyst",

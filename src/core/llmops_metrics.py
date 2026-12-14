@@ -53,17 +53,56 @@ class LLMOpsMetricsAggregator:
     Parses and aggregates operational telemetry from audit logs and human evaluation metrics.
     """
 
-    def __init__(self, trace_file: Path | str = DEFAULT_TRACE_FILE):
-        self.trace_file = Path(trace_file)
+    def __init__(self, trace_file: Path | str | None = None):
+        self._explicit_trace_file = Path(trace_file) if trace_file is not None else None
+        self.trace_file = self._explicit_trace_file or DEFAULT_TRACE_FILE
 
     def load_traces(self) -> List[Dict[str, Any]]:
-        """Load all trace entries from the audit JSONL file."""
-        if not self.trace_file.exists():
+        """Load trace entries from the database audit_logs table (or explicit trace_file in tests)."""
+        if self._explicit_trace_file is not None:
+            return self._load_traces_from_file(self._explicit_trace_file)
+
+        try:
+            from src.database.connection import engine
+            from src.models import LLMOpsTrace
+
+            with Session(engine) as session:
+                rows = session.exec(select(LLMOpsTrace).order_by(LLMOpsTrace.id.asc())).all()
+                traces: List[Dict[str, Any]] = []
+                for row in rows:
+                    try:
+                        details = json.loads(row.details_json or "{}")
+                    except json.JSONDecodeError:
+                        details = {}
+                    ts = row.timestamp
+                    if ts and ts.tzinfo is None:
+                        ts = ts.replace(tzinfo=timezone.utc)
+                    traces.append(
+                        {
+                            "timestamp": ts.isoformat() if ts else "",
+                            "request_id": row.request_id,
+                            "user_id": row.user_id,
+                            "agent": row.agent,
+                            "tool": row.tool,
+                            "latency_ms": row.latency_ms,
+                            "input_tokens": row.input_tokens,
+                            "output_tokens": row.output_tokens,
+                            "status": row.status,
+                            "details": details,
+                        }
+                    )
+                return traces
+        except Exception as exc:
+            logger.warning("Error reading audit_logs from database; falling back to file: %s", exc)
+            return self._load_traces_from_file(self.trace_file)
+
+    def _load_traces_from_file(self, path: Path) -> List[Dict[str, Any]]:
+        if not path.exists():
             return []
-        
+
         traces = []
         try:
-            with open(self.trace_file, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if not line:
@@ -73,9 +112,9 @@ class LLMOpsMetricsAggregator:
                     except json.JSONDecodeError:
                         continue
         except Exception as exc:
-            logger.warning("Error reading audit trace file %s: %s", self.trace_file, exc)
+            logger.warning("Error reading audit trace file %s: %s", path, exc)
             return []
-        
+
         return traces
 
     def query_traces(

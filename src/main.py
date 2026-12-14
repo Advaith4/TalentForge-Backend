@@ -180,7 +180,7 @@ def readiness_check(response: Response):
     components = {
         "database": "unknown",
         "vector_store": "unknown",
-        "llm_gateway": "ready" if getattr(settings, "GROQ_API_KEY", None) else "fallback_mode",
+        "llm_gateway": "ready" if (getattr(settings, "NVIDIA_NIM_API_KEY", None) or getattr(settings, "GROQ_API_KEY", None)) else "fallback_mode",
     }
     healthy = True
 
@@ -194,10 +194,10 @@ def readiness_check(response: Response):
         components["database"] = f"error: {exc!s}"
         healthy = False
 
-    # 2. ChromaDB Vector Store Ping
+    # 2. Vector Store Ping (Supabase pgvector / ChromaDB)
     try:
         chroma = ChromaService()
-        chroma.client.heartbeat()
+        chroma.heartbeat()
         components["vector_store"] = "connected"
     except Exception as exc:
         logger.warning("Readiness check ChromaDB warning: %s", exc)
