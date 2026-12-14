@@ -1,10 +1,8 @@
-import os
-import uuid
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
@@ -21,11 +19,9 @@ from src.models import (
     HRNotification,
     User,
 )
+from src.shared.file_validation import MAX_DOCUMENT_BYTES, safe_filename, validate_document
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
-UPLOAD_ROOT = Path("data") / "profile_documents"
-ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx"}
-MAX_UPLOAD_BYTES = 8 * 1024 * 1024
 
 
 class CandidateProfileReq(BaseModel):
@@ -267,40 +263,28 @@ def upload_document(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate", "employee")),
 ):
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in ALLOWED_EXTENSIONS:
-        raise HTTPException(status_code=400, detail="Unsupported document type.")
-    content = file.file.read(MAX_UPLOAD_BYTES + 1)
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="Document exceeds 8 MB upload limit.")
-    folder = UPLOAD_ROOT / current_user.role / str(current_user.id)
-    folder.mkdir(parents=True, exist_ok=True)
-    stored_name = f"{uuid.uuid4().hex}{suffix}"
-    stored_path = folder / stored_name
-    with stored_path.open("wb") as dest:
-        dest.write(content)
-
-    mime_type = file.content_type or "application/octet-stream"
-    original_name = file.filename or f"document{suffix}"
+    original_name = safe_filename(file.filename)
+    content = file.file.read(MAX_DOCUMENT_BYTES + 1)
+    mime_type = validate_document(content, original_name)
 
     from datetime import date
     if current_user.role == "candidate":
-        doc = CandidateDocument(user_id=current_user.id, document_type=document_type, original_filename=file.filename or stored_name, stored_path=str(stored_path))
         doc = CandidateDocument(
             user_id=current_user.id,
             document_type=document_type,
             original_filename=original_name,
+            stored_path="",
             file_data=content,
             mime_type=mime_type
         )
     else:
         employee = _employee_for_user(session, current_user.id)
-        doc = EmployeeDocument(user_id=current_user.id, employee_id=employee.id if employee else None, document_type=document_type, original_filename=file.filename or stored_name, stored_path=str(stored_path))
         doc = EmployeeDocument(
             user_id=current_user.id,
             employee_id=employee.id if employee else None,
             document_type=document_type,
             original_filename=original_name,
+            stored_path="",
             file_data=content,
             mime_type=mime_type
         )
@@ -338,26 +322,22 @@ def list_documents(session: Session = Depends(get_session), current_user: User =
 
 @router.get("/documents/{kind}/{document_id}/download")
 def download_document(kind: str, document_id: int, session: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
-    model = CandidateDocument if kind == "candidate" else EmployeeDocument
+    model = {"candidate": CandidateDocument, "employee": EmployeeDocument}.get(kind)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
     doc = session.get(model, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
     can_access = current_user.role in {"hr", "admin"} or doc.user_id == current_user.id
     if not can_access:
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    if not os.path.exists(doc.stored_path):
-        raise HTTPException(status_code=404, detail="Stored file is missing.")
-    return FileResponse(doc.stored_path, filename=doc.original_filename)
-    
-    # Fallback for old documents stored on disk before the migration
-    if not doc.file_data and doc.stored_path and os.path.exists(doc.stored_path):
-        return FileResponse(doc.stored_path, filename=doc.original_filename)
-        
-    if not doc.file_data:
-        raise HTTPException(status_code=404, detail="Document file data is missing.")
-        
-    headers = {"Content-Disposition": f'attachment; filename="{doc.original_filename}"'}
-    return Response(content=doc.file_data, media_type=doc.mime_type, headers=headers)
+    filename = safe_filename(doc.original_filename)
+    if doc.file_data:
+        headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"}
+        return Response(content=doc.file_data, media_type=doc.mime_type, headers=headers)
+    if doc.stored_path and Path(doc.stored_path).is_file():
+        return FileResponse(doc.stored_path, filename=filename)
+    raise HTTPException(status_code=404, detail="Stored file is missing.")
 
 
 @router.get("/documents/review")

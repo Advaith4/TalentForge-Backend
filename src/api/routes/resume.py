@@ -1,5 +1,4 @@
 import os
-import shutil
 import uuid
 from datetime import datetime
 from typing import Any
@@ -11,12 +10,10 @@ from src.api.dependencies import require_roles
 from src.database.connection import get_session
 from src.models import Resume, User
 from src.resume_lab import dumps_json, parse_resume
+from src.shared.file_validation import MAX_DOCUMENT_BYTES, safe_filename, validate_document
 from utils.resume_parser import extract_text_from_pdf
 
 router = APIRouter(prefix="/api/resume", tags=["resume"])
-
-MAX_FILE_SIZE_MB = 5
-
 
 @router.post("/upload")
 async def upload_resume(
@@ -68,19 +65,14 @@ def get_my_resume(
 
 
 async def _extract_resume_text(file: UploadFile) -> str:
-    if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Only PDF files are supported.")
-
     os.makedirs("data", exist_ok=True)
     temp_path = f"data/resume_{uuid.uuid4().hex}.pdf"
 
     try:
+        content = await file.read(MAX_DOCUMENT_BYTES + 1)
+        validate_document(content, safe_filename(file.filename), pdf_only=True)
         with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-
-        size_mb = os.path.getsize(temp_path) / (1024 * 1024)
-        if size_mb > MAX_FILE_SIZE_MB:
-            raise HTTPException(status_code=400, detail=f"File exceeds {MAX_FILE_SIZE_MB}MB limit.")
+            buffer.write(content)
 
         resume_text = extract_text_from_pdf(temp_path)
         if not resume_text or len(resume_text.strip()) < 50:

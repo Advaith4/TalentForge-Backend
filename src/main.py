@@ -93,7 +93,7 @@ from src.api.routes import (
 from src.config import settings
 from src.core.exceptions import http_exception_handler, validation_exception_handler
 from src.core.logging_middleware import RequestTracingMiddleware
-from src.database.connection import create_db_and_tables
+from src.core.security_headers import SecurityHeadersMiddleware
 from src.database.connection import create_db_and_tables, engine
 from src.services.rag.chroma_service import ChromaService
 
@@ -148,9 +148,11 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
+    expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-ID"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 
 # ── Exception Handlers ────────────────────────────────────────────────────────

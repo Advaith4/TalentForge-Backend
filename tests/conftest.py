@@ -3,6 +3,7 @@ import os
 import psycopg2
 import pytest
 
+os.environ["AUTH_THROTTLE_ENABLED"] = "false"
 os.environ["DATABASE_URL"] = "postgresql://talentforge:talentforge123@localhost:5432/talentforge_test"
 os.environ["PGSSLMODE"] = "disable"
 pg_test_url = os.getenv("TEST_DATABASE_URL") or os.getenv("POSTGRES_TEST_URL")
