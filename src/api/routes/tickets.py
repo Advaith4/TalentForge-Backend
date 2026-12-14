@@ -1,4 +1,3 @@
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -7,6 +6,7 @@ from sqlmodel import Session, select
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
 from src.models import Employee, EmployeeTicket, HRNotification, User
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
 
@@ -188,7 +188,7 @@ def assign_ticket(
         
     ticket.assigned_to = body.assigned_to
     ticket.status = "Assigned"
-    ticket.updated_at = datetime.utcnow()
+    ticket.updated_at = utc_now_naive()
     session.add(ticket)
     session.commit()
     session.refresh(ticket)
@@ -225,7 +225,7 @@ def update_ticket_status(
     ticket.status = body.status
     if body.resolution_note is not None:
         ticket.resolution_note = body.resolution_note
-    ticket.updated_at = datetime.utcnow()
+    ticket.updated_at = utc_now_naive()
     session.add(ticket)
     session.commit()
     session.refresh(ticket)

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -14,6 +14,7 @@ from src.models import (
     TrainingProgram,
     User,
 )
+from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/training", tags=["training"])
 
@@ -149,7 +150,7 @@ def create_program(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr")),
 ):
-    now = datetime.utcnow()
+    now = utc_now_naive()
     program = TrainingProgram(
         title=body.title.strip(),
         description=body.description.strip(),
@@ -180,7 +181,7 @@ def update_program(
         raise HTTPException(status_code=404, detail="Training program not found.")
     for key, value in body.model_dump(exclude_none=True).items():
         setattr(program, key, value.strip() if isinstance(value, str) else value)
-    program.updated_at = datetime.utcnow()
+    program.updated_at = utc_now_naive()
     session.add(program)
     session.commit()
     session.refresh(program)
@@ -197,7 +198,7 @@ def archive_program(
     if not program:
         raise HTTPException(status_code=404, detail="Training program not found.")
     program.status = "Archived"
-    program.updated_at = datetime.utcnow()
+    program.updated_at = utc_now_naive()
     session.add(program)
     session.commit()
     return {"ok": True}
@@ -224,7 +225,7 @@ def assign_training(
     if duplicate:
         raise HTTPException(status_code=409, detail="This training is already assigned to the employee.")
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     assignment = TrainingAssignment(
         program_id=program.id,
         employee_id=employee.id,
@@ -295,7 +296,7 @@ def update_progress(
     if not (is_self or current_user.role in {"hr", "admin"}):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
 
-    now = datetime.utcnow()
+    now = utc_now_naive()
     assignment.progress_percent = body.progress_percent
     if body.status:
         assignment.status = body.status

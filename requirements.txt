@@ -20,3 +20,4 @@ sqlmodel
 psycopg2-binary>=2.9.9
 pytest
 litellm
+alembic>=1.13,<2
