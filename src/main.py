@@ -60,12 +60,10 @@ _disable_broken_local_proxies()
 
 from datetime import datetime, timezone
 import appdirs
-from fastapi import FastAPI
 from fastapi import FastAPI, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
-from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -240,21 +238,11 @@ app.include_router(admin.router)
 
 
 
-# ── Static Frontend (must be LAST) ────────────────────────────────────────────
-class SPAStaticFiles(StaticFiles):
-    async def get_response(self, path: str, scope):
-        try:
-            return await super().get_response(path, scope)
-        except StarletteHTTPException as exc:
-            if exc.status_code == 404 and not (
-                path.startswith("api")
-                or path.startswith("docs")
-                or path.startswith("health")
-                or path.startswith("ready")
-            ):
-                return await super().get_response("index.html", scope)
-            raise exc
-
-
-os.makedirs("static", exist_ok=True)
-app.mount("/", SPAStaticFiles(directory="static", html=True), name="static")
+@app.get("/", tags=["system"], include_in_schema=False)
+def root():
+    """Root backend service info."""
+    return {
+        "service": "talentforge-ai",
+        "status": "ok",
+        "docs": "/api/docs",
+    }
