@@ -1,4 +1,3 @@
-import concurrent.futures
 import json
 import logging
 import re
@@ -13,58 +12,15 @@ from src.models import (
     JobPosting,
     User,
 )
+from src.ai.output import parse_json_object
 from src.resume_lab import parse_resume
-from src.services.planner_agent import plan_recruitment_workflow
 from src.services.validator_agent import validate_evaluation_payload
 from src.services.workflow_state import RoutingDecision, evaluate_routing_decision
 from src.shared.time import utc_now_naive
-from src.tools.recruitment_tools import (
-    ats_scorer_tool,
-    resume_parser_tool,
-    skill_gap_tool,
-)
 
 logger = logging.getLogger(__name__)
 
 RECOMMENDATIONS = ("Strongly Recommended", "Recommended", "Consider", "Reject")
-
-
-def extract_features_parallel(resume_text: str, job: JobPosting, request_id: str = "req-features") -> dict[str, Any]:
-    """
-    Executes independent feature extraction subtasks in parallel using a ThreadPoolExecutor.
-    Runs ResumeParserTool, SkillGapAnalyzerTool, and ATSScorerTool concurrently.
-    """
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as executor:
-        fut_parse = executor.submit(resume_parser_tool.run, request_id=request_id, resume_text=resume_text)
-        parsed_out = fut_parse.result()
-
-        fut_gap = executor.submit(
-            skill_gap_tool.run,
-            request_id=request_id,
-            required_skills=job.required_skills,
-            detected_skills=parsed_out.skills,
-            resume_text=resume_text,
-        )
-        fut_ats = executor.submit(
-            ats_scorer_tool.run,
-            request_id=request_id,
-            job_title=job.title,
-            required_skills=job.required_skills,
-            experience_required=job.experience_required or "",
-            resume_text=resume_text,
-            detected_skills=parsed_out.skills,
-            experience_items_count=len(parsed_out.experience) + len(parsed_out.projects),
-            has_education=bool(parsed_out.education),
-        )
-
-        gap_out = fut_gap.result()
-        ats_out = fut_ats.result()
-
-    return {
-        "parsed": parsed_out.model_dump(),
-        "skill_gap": gap_out.model_dump(),
-        "ats_score": ats_out.model_dump(),
-    }
 
 
 def analyze_application(session: Session, application_id: int, force: bool = False) -> ApplicationAIAnalysis:
@@ -100,88 +56,54 @@ def analyze_application(session: Session, application_id: int, force: bool = Fal
         "experience_required": job.experience_required,
     }
     
-    # 2. Execute Planner Agent before worker execution
     temp_job = JobPosting(**job_info)
-    plan = plan_recruitment_workflow(
-        job_title=temp_job.title,
-        job_description=temp_job.description,
-        required_skills=temp_job.required_skills,
-        resume_text=resume_text,
-        request_id=f"app-{application_id}",
-    )
-    
-    # 3. Parallel Feature Extraction (Subtasks A, B, C)
-    parallel_features = extract_features_parallel(resume_text, temp_job, request_id=f"app-{application_id}")
-
-    # End the read transaction before the long AI calls
+    # End the read transaction before the long AI call (no database transaction during network I/O).
     session.commit()
 
-    # 2. Run CrewAI analysis (no database transaction active during network I/O)
-    # 3. Run Worker analysis (CrewAI or Deterministic Fallback)
-    # 4. Run Worker analysis (CrewAI or Deterministic Fallback)
     try:
-        temp_job = JobPosting(**job_info)
         payload = _run_crewai_analysis(resume_text, temp_job)
         normalized = _normalize_ai_payload(payload, resume_text, temp_job, source="ai")
-    except Exception as exc:
-        logger.warning("AI application analysis failed; using fallback. application_id=%s error=%s", application_id, exc)
-        temp_job = JobPosting(**job_info)
+    except Exception as exc:  # noqa: BLE001 - recorded honestly below
+        logger.warning("AI application analysis failed application_id=%s error=%s", application_id, type(exc).__name__)
+        normalized = None
+
+    if normalized is None:
+        # Keyword matching, labelled as such. Status "fallback" (not "completed") so the next analysis request
+        # tries the AI again instead of keeping this result forever, and HR always reviews it.
         normalized = _fallback_analysis(resume_text, temp_job)
-        normalized["status"] = "completed"
+        normalized["status"] = "fallback"
         normalized["source"] = "fallback"
-        normalized["error_message"] = f"AI provider unavailable; deterministic fallback used. {exc}"
-
-    # 3. Start a new transaction to write results
-    # 4. Execute Reflection / Validator Agent Loop (Max 2 iterations)
-    # 5. Execute Reflection / Validator Agent Loop (Max 2 iterations)
-    val_result = validate_evaluation_payload(
-        resume_text=resume_text,
-        job_title=temp_job.title,
-        required_skills=temp_job.required_skills,
-        evaluation=normalized,
-        iteration=1,
-        confidence_threshold=0.75,
-        request_id=f"app-{application_id}",
-    )
-
-    if val_result.retry_recommended:
-        logger.info("Validator recommended retry for application_id=%s. Confidence=%.2f. Critique: %s", application_id, val_result.confidence_score, val_result.critique)
-        # Self-correction: re-run fallback/analysis with critique
-        retry_normalized = _fallback_analysis(resume_text, temp_job)
-        retry_normalized["observations"].append(f"Reflection Note: {val_result.critique}")
+        normalized["error_message"] = "AI screening was unavailable, so this result comes from keyword matching only."
+        normalized["confidence_score"] = None
+        normalized["validator_notes"] = ""
+        normalized["hitl_status"] = "pending_hr_review"
+    else:
+        # Check the AI's claims against the resume. A low-confidence result is kept and flagged for HR; it is no
+        # longer swapped for the keyword result, which threw away a usable AI answer.
         val_result = validate_evaluation_payload(
             resume_text=resume_text,
             job_title=temp_job.title,
             required_skills=temp_job.required_skills,
-            evaluation=retry_normalized,
+            evaluation=normalized,
             iteration=2,
             confidence_threshold=0.75,
             request_id=f"app-{application_id}",
         )
-        normalized = retry_normalized
+        normalized["confidence_score"] = val_result.confidence_score
+        normalized["validator_notes"] = val_result.critique
+        routing = evaluate_routing_decision(
+            fit_score=normalized.get("fit_score", 0),
+            confidence_score=val_result.confidence_score,
+            hallucination_detected=val_result.hallucination_detected,
+            iteration=2,
+        )
+        # Only a confident, strong match is fast-tracked; everything else, including low scores, goes to HR.
+        # Nothing is ever rejected automatically.
+        normalized["hitl_status"] = (
+            "fast_track_interview" if routing == RoutingDecision.DIRECT_INTERVIEW_FAST_TRACK else "pending_hr_review"
+        )
 
-    normalized["confidence_score"] = val_result.confidence_score
-    normalized["validator_notes"] = val_result.critique
-    normalized["execution_plan"] = plan.model_dump()
-    
-    # 6. Evaluate State-Based Conditional Routing Decision
-    fit_score = normalized.get("fit_score", 0)
-    routing = evaluate_routing_decision(
-        fit_score=fit_score,
-        confidence_score=val_result.confidence_score,
-        hallucination_detected=val_result.hallucination_detected,
-    )
-    
-    if routing == RoutingDecision.DIRECT_INTERVIEW_FAST_TRACK:
-        normalized["hitl_status"] = "fast_track_interview"
-    elif routing == RoutingDecision.HR_REVIEW_REQUIRED:
-        normalized["hitl_status"] = "pending_hr_review"
-    else:
-        normalized["hitl_status"] = "completed"
-
-    # 5. Start a new transaction to write results
-    # 7. Start a new transaction to write results
-    # Re-fetch application and existing to ensure they are attached to the current session transaction
+    # Re-fetch application and analysis so they belong to this transaction.
     application = session.get(CandidateApplication, application_id)
     existing = session.exec(
         select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == application_id)
@@ -311,7 +233,7 @@ def _run_crewai_analysis(resume_text: str, job: JobPosting) -> dict[str, Any]:
     crew = Crew(agents=[agent], tasks=[task], verbose=False)
     result = crew.kickoff()
     raw = getattr(result, "raw", str(result)).strip()
-    parsed_json = _extract_json(raw)
+    parsed_json = parse_json_object(raw, "application_screening")
     if not parsed_json:
         raise ValueError("AI returned non-JSON output")
     return parsed_json
@@ -325,29 +247,30 @@ def _normalize_ai_payload(
 ) -> dict[str, Any]:
     if not isinstance(payload, dict):
         raise ValueError("AI payload was not an object")
-
-    fallback = _fallback_analysis(resume_text, job)
-    score = _clamp_int(payload.get("fit_score"), fallback["fit_score"])
-    recommendation = str(payload.get("recommendation") or _recommendation_for_score(score)).strip()
+    try:
+        score = int(round(float(payload["fit_score"])))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("AI result had no usable fit_score") from exc
+    if not 0 <= score <= 100:
+        raise ValueError("AI fit_score was out of range")
+    recommendation = str(payload.get("recommendation") or "").strip()
     if recommendation not in RECOMMENDATIONS:
         recommendation = _recommendation_for_score(score)
 
+    # Missing lists stay empty: keyword-matching results are never mixed into an AI result.
     prep = payload.get("interview_prep") if isinstance(payload.get("interview_prep"), dict) else {}
-    
-    # Check if AI explicitly returned lists (even if empty) to avoid incorrect fallback overrides
-    strengths = _string_list(payload.get("strengths")) if payload.get("strengths") is not None else fallback["strengths"]
-    weaknesses = _string_list(payload.get("weaknesses")) if payload.get("weaknesses") is not None else fallback["weaknesses"]
-    missing_skills = _string_list(payload.get("missing_skills")) if payload.get("missing_skills") is not None else fallback["missing_skills"]
-    observations = _string_list(payload.get("observations")) if payload.get("observations") is not None else fallback["observations"]
-    
-    tech_q = _string_list(prep.get("technical_questions")) if prep.get("technical_questions") is not None else fallback["technical_questions"]
-    behav_q = _string_list(prep.get("behavioral_questions")) if prep.get("behavioral_questions") is not None else fallback["behavioral_questions"]
-    prob_a = _string_list(prep.get("probing_areas")) if prep.get("probing_areas") is not None else fallback["probing_areas"]
+    strengths = _string_list(payload.get("strengths"))
+    weaknesses = _string_list(payload.get("weaknesses"))
+    missing_skills = _string_list(payload.get("missing_skills"))
+    observations = _string_list(payload.get("observations"))
+    tech_q = _string_list(prep.get("technical_questions"))
+    behav_q = _string_list(prep.get("behavioral_questions"))
+    prob_a = _string_list(prep.get("probing_areas"))
 
     return {
         "fit_score": score,
         "recommendation": recommendation,
-        "summary": str(payload.get("summary") or fallback["summary"]).strip()[:2000],
+        "summary": str(payload.get("summary") or "").strip()[:2000],
         "strengths": strengths,
         "weaknesses": weaknesses,
         "missing_skills": missing_skills,
@@ -565,22 +488,6 @@ def _term_set(text: str) -> set[str]:
             w_low = w_low[:-1]
         terms.add(w_low)
     return terms
-
-
-def _extract_json(raw: str) -> dict[str, Any] | None:
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"\{.*\}", raw, re.DOTALL)
-    if not match:
-        return None
-    try:
-        return json.loads(match.group())
-    except json.JSONDecodeError:
-        return None
 
 
 def _string_list(value: Any) -> list[str]:

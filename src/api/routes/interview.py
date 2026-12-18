@@ -27,6 +27,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
+from src.ai.output import evaluation_or_heuristic
 from src.api.dependencies import get_current_user
 from src.api.routes.interview_intelligence import router as intelligence_router
 from src.database.connection import get_session
@@ -65,7 +66,6 @@ from src.services.interview_core import (
     _is_interview_complete_after_answer,
     _latest_candidate_resume_text,
     _memory_snapshot,
-    _normalize_and_repair_evaluation,
     _normalize_focus_type,
     _normalize_persona,
     _normalize_training_mode,
@@ -851,7 +851,6 @@ def _submit_answer_impl(
         logger.error("Interview answer failed: %s", exc, exc_info=True)
         result = {
             "next_question": f"Let's try a different angle. Can you tell me about a specific project where you demonstrated {context.get('current_focus_area', 'your skills')}?",
-            "evaluation": {"score": 5, "what_went_well": ["Answered under pressure"], "what_was_missing": ["Detail and specificity"], "how_to_improve": ["Try again with a concrete example"], "next_focus": context.get("current_focus_area", "general role fit")},
             "focus_area": context.get("current_focus_area", "general"),
             "focus_type": "general",
             "adaptive_mode": focus_mode,
@@ -868,22 +867,16 @@ def _submit_answer_impl(
     state["answers"].append(answer_text)
     phase_turn_count = phase_turn_count_for_answer
     
-    raw_eval = result.get("evaluation", {})
-    if isinstance(raw_eval, str):
-        try:
-            import json
-            raw_eval = json.loads(raw_eval)
-        except Exception:
-            raw_eval = {"score": 5}
-    if not isinstance(raw_eval, dict):
-        raw_eval = {"score": 5}
-        
-    score = raw_eval.get("score", 5)
-    try:
-        score = int(score)
-    except (TypeError, ValueError):
-        score = 5
+    # The AI's evaluation if usable; otherwise a heuristic score labelled source="heuristic". No invented feedback.
+    normalized_eval = evaluation_or_heuristic(
+        result.get("evaluation"),
+        answer_text,
+        (context.get("resume_context") or {}).get("skills"),
+        context.get("current_focus_area", ""),
+    )
+    score = normalized_eval["score"]
     state["scores"].append(score)
+    state.setdefault("score_sources", []).append(normalized_eval["source"])
     avg = sum(state["scores"]) / len(state["scores"]) if state["scores"] else None
 
     new_diff = result.get("new_difficulty", state["difficulty"])
@@ -969,8 +962,6 @@ def _submit_answer_impl(
     state["personalization_context"] = context
 
     now = utc_now_naive().isoformat()
-    # Normalize and repair evaluator output into the strict schema
-    normalized_eval = _normalize_and_repair_evaluation(raw_eval, context.get("current_focus_area", ""))
     feedback = _format_feedback_message(
         normalized_eval,
         context.get("current_focus_area", ""),

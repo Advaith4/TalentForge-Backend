@@ -3,39 +3,6 @@ import json
 from crewai import Task
 
 
-def create_interview_task(agent, resume_content):
-    description = f"""
-You are an Interview Coach.
-Analyze the following resume:
----------------------
-{resume_content}
----------------------
-Based on the candidate's experience and skills, generate EXACTLY 4 interview questions they are likely to face.
-Include 2 technical questions (based on their tools/languages) and 2 behavioral questions. Provide a short tip on how to answer each.
-
-OUTPUT FORMAT (STRICT JSON ONLY):
-{{
-  "questions": [
-    {{
-      "type": "Technical",
-      "question": "string",
-      "tip": "string"
-    }},
-    {{
-      "type": "Behavioral",
-      "question": "string",
-      "tip": "string"
-    }}
-  ]
-}}
-"""
-    return Task(
-        description=description,
-        expected_output="Valid JSON containing exactly 4 interview questions with tips.",
-        agent=agent,
-    )
-
-
 def _json_context(value):
     return json.dumps(value if value is not None else {}, ensure_ascii=False, indent=2)
 

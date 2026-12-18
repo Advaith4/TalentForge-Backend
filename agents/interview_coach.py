@@ -35,15 +35,3 @@ def create_followup_coach():
         llm=get_llm(0.6)
     )
 
-def create_interview_coach():
-    return Agent(
-        role="Interview Coach",
-        goal="Generate challenging but realistic technical and behavioral interview questions tailored to the candidate's core skills.",
-        backstory=(
-            "You are an elite technical interviewer at a top-tier tech company. "
-            "You test candidates not just on syntax, but on problem-solving, system design, and behavioral adaptability based on their past experiences."
-        ),
-        verbose=False,  # True prints full prompts (resumes, answers) to the logs
-        allow_delegation=False,
-        llm=get_llm(0.4)
-    )

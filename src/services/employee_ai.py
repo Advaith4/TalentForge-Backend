@@ -1,8 +1,8 @@
-import json
 import logging
 import re
 from typing import Any
 
+from src.ai.output import parse_json_object
 from src.models import Employee
 
 logger = logging.getLogger(__name__)
@@ -27,32 +27,6 @@ def analyze_skill_gap(employee: Employee, role_expectations: str = "") -> dict[s
         payload = _fallback_skill_gap(employee, expectations)
         payload["error_message"] = f"AI provider unavailable; deterministic fallback used. {exc}"
         return payload
-
-
-def answer_hr_question(question: str) -> dict[str, str]:
-    normalized = question.strip()
-    if not normalized:
-        return {
-            "answer": "Please ask a question about attendance, leave, working hours, or HR support.",
-            "source": "fallback",
-        }
-
-    lowered = normalized.lower()
-    if any(token in lowered for token in ("leave", "vacation", "sick")):
-        topic = "leave"
-    elif any(token in lowered for token in ("attendance", "check in", "check-in", "check out", "check-out")):
-        topic = "attendance"
-    elif any(token in lowered for token in ("hour", "timing", "shift")):
-        topic = "hours"
-    elif any(token in lowered for token in ("salary", "payroll", "payslip")):
-        topic = "payroll"
-    else:
-        topic = "default"
-
-    return {
-        "answer": POLICY_KNOWLEDGE[topic],
-        "source": "fallback",
-    }
 
 
 def _run_ai_skill_gap(employee: Employee, role_expectations: str) -> dict[str, Any]:
@@ -80,25 +54,22 @@ def _run_ai_skill_gap(employee: Employee, role_expectations: str) -> dict[str, A
     )
     result = Crew(agents=[agent], tasks=[task], verbose=False).kickoff()
     raw = getattr(result, "raw", str(result)).strip()
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            raise ValueError("AI returned non-JSON output")
-        return json.loads(match.group())
+    parsed = parse_json_object(raw, "employee_skill_gap")
+    if parsed is None:
+        raise ValueError("AI returned non-JSON output")
+    return parsed
 
 
 def _normalize_skill_gap(payload: Any, employee: Employee, expectations: str, source: str) -> dict[str, Any]:
-    fallback = _fallback_skill_gap(employee, expectations)
     if not isinstance(payload, dict):
-        return fallback
+        return _fallback_skill_gap(employee, expectations)
+    # Empty AI lists stay empty: keyword results are never mixed into a result labelled "ai".
     return {
         "role_expectations": expectations,
-        "missing_skills": _string_list(payload.get("missing_skills")) or fallback["missing_skills"],
-        "growth_areas": _string_list(payload.get("growth_areas")) or fallback["growth_areas"],
-        "learning_suggestions": _string_list(payload.get("learning_suggestions")) or fallback["learning_suggestions"],
-        "summary": str(payload.get("summary") or fallback["summary"]).strip()[:2000],
+        "missing_skills": _string_list(payload.get("missing_skills")),
+        "growth_areas": _string_list(payload.get("growth_areas")),
+        "learning_suggestions": _string_list(payload.get("learning_suggestions")),
+        "summary": str(payload.get("summary") or "").strip()[:2000],
         "source": source,
         "error_message": None,
     }

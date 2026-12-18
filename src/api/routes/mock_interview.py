@@ -308,7 +308,6 @@ def submit_mock_answer(
     except Exception as exc:
         logger.error("Mock answer execution failed: %s", exc, exc_info=True)
         result = {
-            "evaluation": {"score": 5, "what_went_well": [], "what_was_missing": [], "how_to_improve": [], "next_focus": "general"},
             "next_question": {"question": "Can you provide another example from your experience?", "focus_area": "general"},
             "new_difficulty": state["difficulty"]
         }
@@ -321,26 +320,12 @@ def submit_mock_answer(
         next_q = next_q_obj.get("question", "Could you elaborate more?")
         focus_area = next_q_obj.get("focus_area", "general")
 
-    raw_eval = result.get("evaluation", {})
-    if isinstance(raw_eval, str):
-        try:
-            raw_eval = json.loads(raw_eval)
-        except Exception:
-            raw_eval = {"score": 5}
-    if not isinstance(raw_eval, dict):
-        raw_eval = {"score": 5}
-
-    score = raw_eval.get("score", 5)
-    try:
-        import math
-        score_float = float(score)
-        if math.isnan(score_float) or math.isinf(score_float):
-            score = 5
-        else:
-            score = int(score_float)
-    except (TypeError, ValueError):
-        score = 5
-
+    # The AI's evaluation if usable; otherwise a heuristic score labelled source="heuristic". No invented feedback.
+    from src.ai.output import evaluation_or_heuristic
+    eval_data = evaluation_or_heuristic(
+        result.get("evaluation"), req.answer, (context.get("resume_context") or {}).get("skills"), focus_area,
+    )
+    score = eval_data["score"]
     state["scores"].append(score)
     
     new_diff = result.get("new_difficulty", state["difficulty"])
@@ -356,8 +341,6 @@ def submit_mock_answer(
     
     state["difficulty"] = max(1, min(10, new_diff))
     
-    from src.services.interview_core import _normalize_and_repair_evaluation
-    eval_data = _normalize_and_repair_evaluation(raw_eval, focus_area)
 
     # Clean the result dictionary to remove any potential NaNs
     import math
@@ -377,7 +360,7 @@ def submit_mock_answer(
     feedback_msg = {
         "role": "feedback",
         "content": _format_feedback_message(eval_data, focus_area),
-        "score": eval_data.get("score", 5),
+        "score": eval_data["score"],
         "timestamp": utc_now_naive().isoformat(),
         "raw_eval": eval_data
     }
@@ -477,13 +460,19 @@ def complete_mock_interview(
     )
     
     # Format JSON response into a markdown block for the frontend
-    md_summary = f"### Overall Assessment\n{summary_data.get('overall_assessment', '')}\n\n"
-    md_summary += f"### Communication\n{summary_data.get('communication_feedback', '')}\n\n"
-    md_summary += f"### Technical Depth\n{summary_data.get('technical_feedback', '')}\n\n"
-    md_summary += "### Key Strengths\n" + "\n".join([f"- {s}" for s in summary_data.get('key_strengths', [])]) + "\n\n"
-    md_summary += "### Key Weaknesses\n" + "\n".join([f"- {w}" for w in summary_data.get('key_weaknesses', [])]) + "\n\n"
-    md_summary += "### Recommendations\n" + "\n".join([f"- {r}" for r in summary_data.get('improvement_recommendations', [])]) + "\n\n"
-    md_summary += "### Next Practice Topics\n" + "\n".join([f"- {t}" for t in summary_data.get('suggested_next_topics', [])])
+    if summary_data is None:
+        md_summary = (
+            "### Summary unavailable\nThe AI couldn't write a summary for this session. Your answers and scores are "
+            "saved; review the transcript above, or try another practice session later."
+        )
+    else:
+        md_summary = f"### Overall Assessment\n{summary_data.get('overall_assessment', '')}\n\n"
+        md_summary += f"### Communication\n{summary_data.get('communication_feedback', '')}\n\n"
+        md_summary += f"### Technical Depth\n{summary_data.get('technical_feedback', '')}\n\n"
+        md_summary += "### Key Strengths\n" + "\n".join([f"- {s}" for s in summary_data.get('key_strengths', [])]) + "\n\n"
+        md_summary += "### Key Weaknesses\n" + "\n".join([f"- {w}" for w in summary_data.get('key_weaknesses', [])]) + "\n\n"
+        md_summary += "### Recommendations\n" + "\n".join([f"- {r}" for r in summary_data.get('improvement_recommendations', [])]) + "\n\n"
+        md_summary += "### Next Practice Topics\n" + "\n".join([f"- {t}" for t in summary_data.get('suggested_next_topics', [])])
 
     rec.ai_summary = md_summary
     db.add(rec)

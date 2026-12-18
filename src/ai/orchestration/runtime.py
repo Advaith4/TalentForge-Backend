@@ -1,30 +1,15 @@
-import json
 import logging
 import re
 import time
+
+from src.ai.output import parse_json_object
 
 logger = logging.getLogger(__name__)
 
 
 def extract_json(raw: str, task_name: str = "LLM") -> dict | None:
-    logger.debug("%s raw output length: %d", task_name, len(raw) if raw else 0)
-    if not raw:
-        return None
-
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-
-    try:
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if match:
-            return json.loads(match.group())
-    except json.JSONDecodeError:
-        pass
-
-    logger.warning("extract_json could not parse JSON from %s output", task_name)
-    return None
+    """Kept for existing callers; the shared parser lives in src.ai.output."""
+    return parse_json_object(raw, task_name)
 
 
 def run_with_retries(func, *args):

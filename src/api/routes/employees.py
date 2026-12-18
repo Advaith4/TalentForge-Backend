@@ -25,9 +25,7 @@ from src.models import (
     TrainingAssignment,
     User,
 )
-from src.services.employee_ai import analyze_skill_gap, answer_hr_question
-from src.services.rag.access_control import RAGAccessControl
-from src.services.rag.chat_service import RAGChatService
+from src.services.employee_ai import analyze_skill_gap
 from src.services.workforce.projections import (
     _attendance_payload,
     _get_employee_for_user,
@@ -40,20 +38,8 @@ router = APIRouter(prefix="/api/employees", tags=["employees"])
 logger = logging.getLogger(__name__)
 
 
-def get_rag_chat_service() -> RAGChatService:
-    return RAGChatService()
-
-
-def get_rag_access_control() -> RAGAccessControl:
-    return RAGAccessControl()
-
-
 class SkillGapReq(BaseModel):
     role_expectations: str = Field(default="", max_length=2000)
-
-
-class HRAssistantReq(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
 
 
 @router.get("")
@@ -335,21 +321,6 @@ def analyze_my_skill_gap(
     session.commit()
     session.refresh(record)
     return {"success": True, "analysis": _skill_gap_payload(record)}
-
-
-@router.post("/assistant")
-def hr_assistant(
-    req: HRAssistantReq,
-    current_user: User = Depends(require_roles("employee")),
-    service: RAGChatService = Depends(get_rag_chat_service),
-    access_control: RAGAccessControl = Depends(get_rag_access_control),
-):
-    try:
-        plan = access_control.build_plan(current_user, ["company_policies", "employee_knowledge"])
-        return service.answer(req.question, plan.collections, filters=plan.filters, user=current_user)
-    except Exception:
-        logger.exception("Employee RAG assistant failed; falling back to static HR policy answer")
-        return answer_hr_question(req.question)
 
 
 @router.get("/directory")

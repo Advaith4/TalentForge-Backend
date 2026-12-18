@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from src.ai.output import parse_json_object
 from src.models import (
     CandidateApplication,
     CandidateCredibilityReport,
@@ -173,7 +174,7 @@ Return ONLY valid JSON with this exact structure:
     crew = Crew(agents=[agent], tasks=[task], verbose=False)
     result = crew.kickoff()
     raw = getattr(result, "raw", str(result)).strip()
-    parsed = _extract_json(raw)
+    parsed = parse_json_object(raw, "credibility")
     if not parsed:
         raise ValueError("AI returned non-JSON output")
     return parsed
@@ -279,17 +280,21 @@ def _normalize_credibility(
     if not isinstance(payload, dict):
         raise ValueError("Payload was not an object")
 
-    fallback = _fallback_credibility(resume_text, messages, avg_score, resume_score)
-
-    score = _clamp_int(payload.get("credibility_score"), fallback["credibility_score"])
+    try:
+        score = int(round(float(payload["credibility_score"])))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("AI result had no usable credibility_score") from exc
+    if not 0 <= score <= 100:
+        raise ValueError("AI credibility_score was out of range")
     recommendation = _recommendation_for_score(score)
 
+    # Empty AI lists stay empty: rule-based claims are never mixed into a result labelled "ai".
     return {
         "credibility_score": score,
-        "supported_claims": _claim_list(payload.get("supported_claims")) or fallback["supported_claims"],
-        "weak_claims": _claim_list(payload.get("weak_claims")) or fallback["weak_claims"],
-        "missing_evidence": _claim_list(payload.get("missing_evidence")) or fallback["missing_evidence"],
-        "followup_topics": _string_list(payload.get("followup_topics")) or fallback["followup_topics"],
+        "supported_claims": _claim_list(payload.get("supported_claims")),
+        "weak_claims": _claim_list(payload.get("weak_claims")),
+        "missing_evidence": _claim_list(payload.get("missing_evidence")),
+        "followup_topics": _string_list(payload.get("followup_topics")),
         "resume_score": max(0, min(100, resume_score)),
         "interview_avg_score": avg_score,
         "recommendation": recommendation,
@@ -413,22 +418,6 @@ def _recommendation_for_score(score: int) -> str:
     if score >= 40:
         return "Weakly Supported"
     return "Insufficient Evidence"
-
-
-def _extract_json(raw: str) -> dict[str, Any] | None:
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"\{.*\}", raw, re.DOTALL)
-    if not match:
-        return None
-    try:
-        return json.loads(match.group())
-    except json.JSONDecodeError:
-        return None
 
 
 def _claim_list(value: Any) -> list[dict[str, Any]]:

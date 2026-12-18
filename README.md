@@ -549,7 +549,6 @@ Run the automated evaluation scripts to re-generate empirical reports:
 
 ```powershell
 python -m scripts.evaluate_classifier          # Classification confusion matrix & report
-python -m scripts.evaluate_agents              # Multi-agent latency and SLA benchmarks
 python -m scripts.evaluate_rag                 # RAG Triad evaluation metrics
 python -m scripts.evaluate_security_and_privacy # PII masking and prompt injection tests
 ```

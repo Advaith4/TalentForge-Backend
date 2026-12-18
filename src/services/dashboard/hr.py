@@ -1,3 +1,5 @@
+import json
+
 from sqlmodel import Session, select
 
 from src.database.parallel import read_in_parallel
@@ -72,12 +74,18 @@ def hr_projection(session: Session):
 
         interview_analysis = None
         if sess:
+            job_fit = _json_object(sess.job_fit_report)
             interview_analysis = {
+                "session_id": sess.id,
                 "status": sess.status,
                 "avg_score": sess.avg_score,
                 "completed_at": sess.updated_at.isoformat() if sess.updated_at and sess.status in ["completed", "analyzed"] else None,
-                "competency_scores": sess.competency_scores,
-                "job_fit_report": sess.job_fit_report,
+                "competency_scores": _json_object(sess.competency_scores),
+                "job_fit_report": job_fit if "jobFit" in job_fit else None,
+                # "failed" when the AI report could not be produced; HR can re-run it.
+                "analysis_status": job_fit.get("analysis_status") or ("analyzed" if sess.status == "analyzed" else None),
+                "analysis_error": job_fit.get("analysis_error"),
+                "report_source": report.source if report else None,
                 "ai_summary": report.executive_summary if report else None,
                 "overall_score": report.overall_score if report else None,
                 "recommendation": report.recommendation if report else None,
@@ -118,3 +126,14 @@ def hr_projection(session: Session):
         "applications": apps_payload,
         "candidates": candidates_payload,
     }
+
+
+def _json_object(raw) -> dict:
+    """Stored JSON text to a dict; anything unreadable becomes an empty dict."""
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(raw) if raw else {}
+    except (TypeError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}

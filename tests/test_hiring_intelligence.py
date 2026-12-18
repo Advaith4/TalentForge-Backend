@@ -353,3 +353,48 @@ def test_claim_verification_depth_and_phase_freeze(monkeypatch):
     assert "React" in p_context_3.get("verified_claims", [])
     # Phase progression resumes to the next four-phase stage.
     assert ans_3.json().get("phase") == "Technical Assessment"
+
+
+def test_failed_ai_report_saves_no_invented_scores(monkeypatch):
+    """When the AI report is unusable, the interview stays 'completed' with the reason and no made-up scores."""
+    bad_report = {"competency_scores": {"technicalDepth": 15}, "job_fit_report": {"strengths": ["Python"]}}
+    monkeypatch.setattr(litellm, "completion", lambda **kwargs: MockCompletionResponse(json.dumps(bad_report)))
+    username = f"candidate_{uuid.uuid4().hex[:8]}"
+    _register(username, "candidate")
+
+    with Session(engine) as session_db:
+        user = session_db.exec(select(User).where(User.username == username)).one()
+        job = JobPosting(title="Data Engineer", description="Pipelines", required_skills="SQL", created_by=user.id)
+        session_db.add(job)
+        session_db.commit()
+        session_db.refresh(job)
+        app_rec = CandidateApplication(candidate_user_id=user.id, job_id=job.id, resume_text="SQL engineer", status="Applied")
+        session_db.add(app_rec)
+        session_db.commit()
+        session_db.refresh(app_rec)
+        sess = InterviewSession(
+            user_id=user.id, session_token=uuid.uuid4().hex, role="Data Engineer", difficulty=5,
+            training_mode="adaptive", interviewer_persona="balanced", application_id=app_rec.id, status="completed",
+            messages=json.dumps([
+                {"role": "ai", "content": "Tell me about a pipeline you built.", "phase": "Introduction"},
+                {"role": "user", "content": "I built a SQL pipeline.", "phase": "Introduction"},
+                {"role": "feedback", "content": "Score: 6/10", "score": 6, "phase": "Introduction"},
+            ]),
+            avg_score=6.0,
+        )
+        session_db.add(sess)
+        session_db.commit()
+        sess_id = sess.id
+
+    compile_hiring_intelligence(sess_id)
+
+    with Session(engine) as session_db:
+        updated = session_db.get(InterviewSession, sess_id)
+        assert updated.status == "completed"
+        assert updated.competency_scores is None
+        fit = json.loads(updated.job_fit_report)
+        assert fit["analysis_status"] == "failed"
+        assert "jobFit" not in fit
+        assert session_db.exec(
+            select(InterviewIntelligenceReport).where(InterviewIntelligenceReport.session_id == sess_id)
+        ).first() is None

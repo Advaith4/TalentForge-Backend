@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlmodel import Session
 
 from src.api.dependencies import get_current_user
 from src.database.connection import get_session
-from src.models import User
+from src.models import InterviewSession, User
 from src.services.interview_intelligence import commands, queries
 from src.shared.pagination import paginate_sequence
 
@@ -85,6 +85,34 @@ def intelligence_reject_candidate(
     if current_user.role not in ("hr", "admin"):
         raise HTTPException(status_code=403, detail="HR admin access required")
     return commands.intelligence_reject_candidate(session_id, db, current_user.id)
+
+
+@router.post("/intelligence/{session_id}/reanalyze", status_code=202)
+def intelligence_reanalyze(
+    session_id: int,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Run the AI interview analysis again, for example after it failed. Runs in the background."""
+    if current_user.role not in ("hr", "admin"):
+        raise HTTPException(status_code=403, detail="HR admin access required")
+    from src.services.hiring_intelligence import compile_hiring_intelligence
+    from src.services.interview_status import INTERVIEW_STATUS_ANALYZING, INTERVIEW_STATUS_COMPLETED
+
+    interview = db.get(InterviewSession, session_id)
+    if interview is None:
+        raise HTTPException(status_code=404, detail="Interview not found")
+    if interview.status == INTERVIEW_STATUS_ANALYZING:
+        return {"session_id": session_id, "status": INTERVIEW_STATUS_ANALYZING}
+    if interview.status != INTERVIEW_STATUS_COMPLETED and interview.status != "analyzed":
+        raise HTTPException(status_code=409, detail="Only completed interviews can be analysed")
+    interview.status = INTERVIEW_STATUS_COMPLETED  # an analysed interview is re-run from scratch
+    interview.competency_scores = None
+    db.add(interview)
+    db.commit()
+    background_tasks.add_task(compile_hiring_intelligence, session_id)
+    return {"session_id": session_id, "status": INTERVIEW_STATUS_ANALYZING}
 
 
 @router.get("/intelligence/top-candidates")

@@ -391,14 +391,6 @@ def test_day3_candidate_hire_to_employee_portal_flow(monkeypatch):
     assert skill_gap.status_code == 200
     assert "Kubernetes".lower() in [item.lower() for item in skill_gap.json()["analysis"]["missing_skills"]]
 
-    assistant = client.post(
-        "/api/employees/assistant",
-        headers=employee_headers,
-        json={"question": "How do I apply for leave?"},
-    )
-    assert assistant.status_code == 200
-    assert "leave" in assistant.json()["answer"].lower()
-
 
 def test_candidates_and_managers_cannot_use_employee_self_service():
     candidate_token = _register(f"candidate_{uuid.uuid4().hex[:8]}", "candidate")

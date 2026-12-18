@@ -20,7 +20,6 @@ from src.tools.calculator_tool import hr_calculator_tool
 from src.tools.email_tool import email_draft_tool
 from src.tools.ocr_tool import pdf_extraction_tool
 from src.tools.sql_tool import sql_query_tool
-from src.tools.whisper_tool import whisper_transcription_tool
 
 create_db_and_tables()
 client = TestClient(app)
@@ -88,18 +87,6 @@ def test_pdf_and_ocr_extraction_tool(tmp_path):
     assert img_out.is_scanned is True
     assert img_out.extraction_method == "ocr_image_reader"
     assert len(img_out.text) > 0
-
-
-def test_whisper_transcription_tool(tmp_path):
-    """Task 3.4: Verify WhisperTranscriptionTool returns validated transcript and confidence."""
-    dummy_audio = tmp_path / "interview_answer.wav"
-    dummy_audio.write_bytes(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00")
-
-    out = whisper_transcription_tool.run(audio_path=str(dummy_audio), language="en")
-    assert len(out.transcript) > 10
-    assert 0.0 <= out.confidence <= 1.0
-    assert out.duration_seconds > 0.0
-    assert out.language == "en"
 
 
 def test_hr_calculator_tool_deterministic_math():

@@ -56,7 +56,7 @@ def test_structured_screening_output_normalization():
         required_skills="Python, FastAPI, SQL",
     )
     raw_payload = {
-        "fit_score": 150,  # out of bounds -> should clamp
+        "fit_score": 82,
         "recommendation": "Super Great Fit",  # invalid enum -> should default to rubric
         "summary": "Qualified candidate with strong Python skills.",
         "strengths": ["FastAPI mastery"],
@@ -77,6 +77,13 @@ def test_structured_screening_output_normalization():
     assert len(normalized["weaknesses"]) >= 1
     assert "FastAPI mastery" in normalized["strengths"]
     assert normalized["status"] == "completed"
+
+    # A score off the 0-100 scale means the model misread the task: the result is rejected, never clamped.
+    with pytest.raises(ValueError):
+        _normalize_ai_payload({**raw_payload, "fit_score": 150}, "Python and FastAPI experience", job, source="test")
+    # Missing lists stay empty instead of being filled with keyword-matching results.
+    sparse = _normalize_ai_payload({"fit_score": 40}, "Python and FastAPI experience", job, source="ai")
+    assert sparse["strengths"] == [] and sparse["missing_skills"] == [] and sparse["summary"] == ""
 
 
 def test_classification_metric_calculations():

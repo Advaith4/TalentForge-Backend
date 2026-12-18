@@ -3,7 +3,8 @@ import logging
 
 import litellm
 
-# Ensure the router is imported so the monkey-patch is active
+from src.ai.output import MockInterviewSummary, parse_model
+from src.services.llm_router import get_completion_model
 
 logger = logging.getLogger(__name__)
 
@@ -13,10 +14,10 @@ def generate_mock_interview_summary(
     difficulty: int,
     average_score: float,
     resume_context: dict
-) -> dict:
-    """
-    Generates a structured post-interview summary using a single LLM completion.
-    Bypasses CrewAI overhead and relies on litellm + our llm_router patch.
+) -> dict | None:
+    """A structured, candidate-facing summary from one AI call, or None if the AI could not produce a valid one.
+
+    There is no canned fallback: stock feedback would read as if it were about this candidate.
     """
     
     # Format the transcript into a readable string
@@ -62,26 +63,16 @@ REQUIRED JSON SCHEMA:
     ]
 
     try:
-        from src.services.llm_router import get_completion_model
-
         response = litellm.completion(
             model=get_completion_model(),
             messages=messages,
             response_format={"type": "json_object"},
             temperature=0.3,
-            max_tokens=1500
+            max_tokens=1500,
+            timeout=60,
         )
-        content = response.choices[0].message.content
-        return json.loads(content)
-    except Exception as e:
-        logger.error(f"Failed to generate mock interview summary: {e}")
-        # Fallback dictionary if LLM fails
-        return {
-            "overall_assessment": f"The mock interview concluded with an average score of {average_score:.1f}/10.",
-            "communication_feedback": "Review the transcript for areas to improve clarity.",
-            "technical_feedback": "Ensure all technical claims are backed by specific examples.",
-            "key_strengths": ["Completed the practice session"],
-            "key_weaknesses": ["Review transcript for missed opportunities"],
-            "improvement_recommendations": ["Practice with different interviewer personas"],
-            "suggested_next_topics": ["General role fundamentals"]
-        }
+    except Exception as exc:  # noqa: BLE001 - the caller shows an honest "unavailable" message
+        logger.warning("Mock interview summary failed: %s", type(exc).__name__)
+        return None
+    summary = parse_model(response.choices[0].message.content, MockInterviewSummary, "mock_interview_summary")
+    return summary.model_dump() if summary else None
