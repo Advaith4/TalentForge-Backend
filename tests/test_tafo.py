@@ -19,7 +19,10 @@ from src.services.rag.chat_service import GatheredContext
 from src.services.tafo import intents
 from src.services.tafo.models import ChatModel, TafoModels, configured_models
 from src.services.tafo.prompts import canned_reply, system_prompt
-from src.services.tafo.service import TafoChatService, TafoUnavailable
+from src.services.tafo.records import Records, records_for
+from src.services.tafo.service import TafoChatService, TafoUnavailable, used_sources
+
+NO_RECORDS = lambda user, question: Records()
 
 
 @pytest.mark.parametrize("message,kind", [
@@ -122,14 +125,14 @@ class FakeModels:
 
 def test_service_answers_greetings_without_search_or_ai():
     rag, models = FakeRag(), FakeModels()
-    result = TafoChatService(rag, models).reply(_user("candidate"), "hi")
+    result = TafoChatService(rag, models, records=NO_RECORDS).reply(_user("candidate"), "hi")
     assert result["kind"] == "greeting" and "your applications" in result["answer"]
     assert rag.calls == [] and models.messages is None
 
 
 def test_service_answers_questions_from_role_limited_records():
     rag, models = FakeRag(), FakeModels()
-    result = TafoChatService(rag, models).reply(_user("candidate", user_id=42), "What is the leave policy?")
+    result = TafoChatService(rag, models, records=NO_RECORDS).reply(_user("candidate", user_id=42), "What is the leave policy?")
     assert result == {"answer": "You get 18 days of annual leave (Source: leave.pdf).", "kind": "question",
                       "sources": [{"filename": "leave.pdf"}], "collections_used": ["company_policies"],
                       "model": "nvidia_nim:test"}
@@ -142,10 +145,10 @@ def test_service_answers_questions_from_role_limited_records():
 
 def test_service_says_when_nothing_was_found_and_when_ai_is_down():
     models = FakeModels()
-    TafoChatService(FakeRag(context=""), models).reply(_user("employee"), "Where is the office?")
+    TafoChatService(FakeRag(context=""), models, records=NO_RECORDS).reply(_user("employee"), "Where is the office?")
     assert "No matching records were found" in models.messages[1]["content"]
     with pytest.raises(TafoUnavailable):
-        TafoChatService(FakeRag(), FakeModels(text="")).reply(_user("hr"), "How many open jobs?")
+        TafoChatService(FakeRag(), FakeModels(text=""), records=NO_RECORDS).reply(_user("hr"), "How many open jobs?")
 
 
 @pytest.mark.integration
@@ -159,7 +162,7 @@ def test_chat_endpoint_for_every_role(role):
         s.refresh(user)
         headers = {"Authorization": f"Bearer {create_access_token(user.id, user.username, user.role)}"}
     models = FakeModels()
-    app.dependency_overrides[get_tafo_service] = lambda: TafoChatService(FakeRag(), models)
+    app.dependency_overrides[get_tafo_service] = lambda: TafoChatService(FakeRag(), models, records=NO_RECORDS)
     client = TestClient(app)
     try:
         hello = client.post("/api/tafo/chat", headers=headers, json={"message": "Hello"})
@@ -192,3 +195,49 @@ def test_a_failed_model_goes_to_the_back_of_the_queue(monkeypatch):
     models.complete([])
     assert calls == ["groq/slow", "groq/fast", "groq/fast"]
     assert kwargs_seen[0]["num_retries"] == 0
+
+
+def test_only_sources_the_answer_used_are_shown():
+    sources = [{"filename": "leave.pdf"}, {"filename": "cultural_diversity.txt"}, {"collection": "database"},
+               {"collection": "database"}, {"filename": "leave.pdf"}]
+    assert used_sources("Annual leave is 18 days (Source: leave.pdf).", sources) == [
+        {"filename": "leave.pdf"}, {"collection": "database"}]
+
+
+def test_service_puts_live_records_before_documents():
+    models = FakeModels()
+    live = lambda user, question: Records("SOURCE: Live TalentForge records\nEmployees: 3", [{"collection": "database"}])
+    result = TafoChatService(FakeRag(), models, records=live).reply(_user("hr"), "Tell me about the employees")
+    content = models.messages[1]["content"]
+    assert content.index("Employees: 3") < content.index("Annual leave is 18 days.")
+    assert result["sources"] == [{"collection": "database"}, {"filename": "leave.pdf"}]
+
+
+@pytest.mark.integration
+def test_records_follow_the_role():
+    from src.models import Employee
+    create_db_and_tables()
+    tag = uuid.uuid4().hex[:6]
+    with Session(engine, expire_on_commit=False) as s:
+        users = {name: User(username=f"{name}_{tag}", hashed_password="x", role=role) for name, role in
+                 [("hr", "hr"), ("boss", "manager"), ("other_boss", "manager"), ("ana", "employee"), ("ben", "employee")]}
+        s.add_all(users.values())
+        s.commit()
+        for u in users.values():
+            s.refresh(u)
+        s.add_all([
+            Employee(user_id=users["ana"].id, employee_code=f"A{tag}", full_name=f"Ana Zeta{tag}", department="Finance",
+                     designation="Analyst", salary=99999, phone="555-0100", manager_id=users["boss"].id),
+            Employee(user_id=users["ben"].id, employee_code=f"B{tag}", full_name=f"Ben Zeta{tag}", department="Sales",
+                     designation="Lead", manager_id=users["other_boss"].id),
+        ])
+        s.commit()
+        hr, boss, ana = users["hr"], users["boss"], users["ana"]
+
+    company = records_for(hr, f"tell me about zeta{tag}").text
+    assert f"Ana Zeta{tag}" in company and f"Ben Zeta{tag}" in company and "matching the question" in company
+    assert "99999" not in company and "555-0100" not in company  # no salary or phone in chat records
+    team = records_for(boss, "who is on my team?").text
+    assert f"Ana Zeta{tag}" in team and f"Ben Zeta{tag}" not in team and "Direct reports: 1" in team
+    own = records_for(ana, "what is my department?")
+    assert f"Ben Zeta{tag}" not in own.text and own.sources[0]["collection"] == "database"
