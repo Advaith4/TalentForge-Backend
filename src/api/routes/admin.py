@@ -2,13 +2,14 @@ import logging
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
 from src.core.llmops_metrics import LLMOpsMetricsAggregator
 from src.database.connection import get_session
+from src.shared.pagination import build_paginated_response, paginate_query
 from src.models import USER_ROLES, User
 from src.models import USER_ROLES, CompanyDocument, User
 from src.services.rag.chroma_service import ChromaService
@@ -62,13 +63,26 @@ def _safe_filename(title: str) -> str:
     return f"{cleaned}.txt"
 
 # --- User Routes ---
-@router.get("/users", response_model=list[UserOut])
+@router.get("/users")
 def list_users(
+    search: str | None = None,
+    role: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     _current_user: User = Depends(admin_required)
 ):
-    users = session.exec(select(User).order_by(User.id.asc())).all()
-    return [
+    stmt = select(User).order_by(User.id.asc())
+    if search and search.strip():
+        stmt = stmt.where(User.username.ilike(f"%{search.strip()}%"))
+    if role and role.lower() != "all":
+        stmt = stmt.where(User.role == role)
+    if page is not None:
+        users, total = paginate_query(session, stmt, page, page_size)
+    else:
+        users = session.exec(stmt).all()
+        total = len(users)
+    items = [
         UserOut(
             id=u.id,
             username=u.username,
@@ -79,6 +93,9 @@ def list_users(
         )
         for u in users
     ]
+    if page is not None:
+        return build_paginated_response(items, total, page, page_size)
+    return items
 
 @router.put("/users/{user_id}", response_model=UserOut)
 def update_user(

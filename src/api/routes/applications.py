@@ -8,6 +8,7 @@ from fastapi import (
     File,
     Form,
     HTTPException,
+    Query,
     UploadFile,
 )
 from pydantic import BaseModel, Field
@@ -15,6 +16,7 @@ from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
 from src.database.connection import get_session
+from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
 from src.models import (
     ApplicationAIAnalysis,
     AuditLog,
@@ -119,12 +121,27 @@ def my_applications(
 
 @router.get("")
 def list_applications(
+    status: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager")),
 ):
-    applications = session.exec(
-        select(CandidateApplication).order_by(CandidateApplication.application_date.desc())
-    ).all()
+    stmt = select(CandidateApplication).order_by(
+        CandidateApplication.application_date.desc(),
+        CandidateApplication.id.desc(),
+    )
+    if status and status.lower() != "all":
+        stmt = stmt.where(CandidateApplication.status == status)
+    if page is not None:
+        applications, total = paginate_query(session, stmt, page, page_size)
+        return build_paginated_response(
+            _bulk_application_payloads(session, applications),
+            total,
+            page,
+            page_size,
+        )
+    applications = session.exec(stmt).all()
     return _bulk_application_payloads(session, applications)
 
 
@@ -154,13 +171,19 @@ def hire_application(
 @router.get("/rankings/{job_id}")
 def get_job_rankings(
     job_id: int,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager")),
 ):
     job = session.get(JobPosting, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return {"job": {"id": job.id, "title": job.title}, "rankings": rank_applications_for_job(session, job_id)}
+    rankings = rank_applications_for_job(session, job_id)
+    if page is not None:
+        paged = paginate_sequence(rankings, page, page_size)
+        return {"job": {"id": job.id, "title": job.title}, "rankings": paged["items"], **paged}
+    return {"job": {"id": job.id, "title": job.title}, "rankings": rankings}
 
 
 @router.get("/{application_id}/credibility")

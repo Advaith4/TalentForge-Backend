@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlmodel import Session
 
@@ -6,6 +6,7 @@ from src.api.dependencies import get_current_user
 from src.database.connection import get_session
 from src.models import User
 from src.services.interview_intelligence import commands, queries
+from src.shared.pagination import paginate_sequence
 
 router = APIRouter()
 
@@ -16,12 +17,30 @@ class CompareReq(BaseModel):
 
 @router.get("/intelligence/leaderboard")
 def intelligence_leaderboard(
+    search: str | None = None,
+    sort_by: str | None = None,
+    sort_dir: str = "desc",
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
     if current_user.role not in ("hr", "manager", "admin"):
         raise HTTPException(status_code=403, detail="HR/manager access required")
-    return queries.intelligence_leaderboard(db)
+    rows = queries.intelligence_leaderboard(db)
+    if search and search.strip():
+        q = search.strip().lower()
+        rows = [
+            r for r in rows
+            if q in str(r.get("candidate_name", "")).lower()
+            or q in str(r.get("job_title", "")).lower()
+        ]
+    if sort_by in ("resume_score", "interview_score", "credibility_score", "overall_score"):
+        reverse = sort_dir.lower() != "asc"
+        rows = sorted(rows, key=lambda r: float(r.get(sort_by) or 0), reverse=reverse)
+    if page is not None:
+        return paginate_sequence(rows, page, page_size)
+    return rows
 
 
 @router.get("/intelligence/report/{candidate_id}")

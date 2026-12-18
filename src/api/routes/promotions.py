@@ -1,11 +1,12 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
 from src.database.connection import get_session
+from src.shared.pagination import build_paginated_response, paginate_query
 from src.models import (
     Employee,
     EmployeeLifecycleEvent,
@@ -59,14 +60,20 @@ def _promo_payload(promo: PromotionHistory, session: Session) -> dict:
 
 @router.get("/recent")
 def list_recent_promotions(
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr"))
 ):
-    promos = session.exec(
-        select(PromotionHistory)
-        .order_by(PromotionHistory.promotion_date.desc(), PromotionHistory.created_at.desc())
-        .limit(10)
-    ).all()
+    stmt = select(PromotionHistory).order_by(
+        PromotionHistory.promotion_date.desc(),
+        PromotionHistory.created_at.desc(),
+        PromotionHistory.id.desc(),
+    )
+    if page is not None:
+        promos, total = paginate_query(session, stmt, page, page_size)
+        return build_paginated_response([_promo_payload(p, session) for p in promos], total, page, page_size)
+    promos = session.exec(stmt.limit(10)).all()
     return [_promo_payload(p, session) for p in promos]
 
 @router.get("/employee/{employee_id}")
