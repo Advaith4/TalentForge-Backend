@@ -76,6 +76,8 @@ def test_board_lists_every_stage_with_counts_and_cards(board):
     assert card["candidate_name"] == f"Ana Lima {board['tag']}"  # profile name over username
     assert (card["fit_score"], card["version"], card["days_in_stage"], card["department"]) == (91, 3, 0, "Finance")
     assert any(job["id"] == board["job"] for job in result["jobs"])
+    assert result["moves"]["Shortlisted"] == ["Under Review", "Selected", "Rejected"]
+    assert result["moves"]["Hired"] == []
 
 
 def test_board_search_sort_and_limit(board):

@@ -15,6 +15,8 @@ from src.models import (
 )
 from src.shared.time import utc_now_naive
 
+from .pipeline import ALLOWED_MOVES
+
 BOARD_SORTS = ("recent", "fit")
 
 
@@ -101,6 +103,8 @@ def pipeline_board(session: Session, *, job_id: int | None = None, query: str = 
         "limit": limit,
         "sort": sort,
         "jobs": [{"id": job_id_, "title": title} for job_id_, title in rows["jobs"]],
+        # The board's drag-and-drop rules, so the frontend doesn't keep its own copy. Hired is reached by hiring.
+        "moves": {stage: [to for to in APPLICATION_STAGES if to in ALLOWED_MOVES[stage]] for stage in APPLICATION_STAGES},
     }
 
 
