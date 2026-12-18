@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 5
     DB_POOL_TIMEOUT: int = 15
+    # Connections idle longer than this are tested with a ping before reuse; busier ones are used straight away.
+    DB_IDLE_PING_SECONDS: int = 60
+    # Log every SQL statement. Separate from DEBUG because the log volume slows every request.
+    SQL_ECHO: bool = False
 
     @field_validator("DEBUG", mode="before")
     @classmethod

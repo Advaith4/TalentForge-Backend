@@ -1,5 +1,7 @@
 import logging
+import time
 
+from sqlalchemy import event, exc
 from sqlmodel import Session, SQLModel, create_engine, text
 
 from src.config import settings
@@ -26,20 +28,48 @@ if not _db_url:
 if not _db_url.startswith("postgresql"):
     raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string (postgresql://...).")
 
-_connect_args = {"connect_timeout": settings.DATABASE_CONNECT_TIMEOUT}
+_connect_args = {
+    "connect_timeout": settings.DATABASE_CONNECT_TIMEOUT,
+    # TCP keepalives stop idle connections in the pool from being silently dropped along the way.
+    "keepalives": 1,
+    "keepalives_idle": 30,
+    "keepalives_interval": 10,
+    "keepalives_count": 3,
+}
 
 engine = create_engine(
     _db_url,
-    echo=settings.DEBUG,
+    echo=settings.SQL_ECHO,
     connect_args=_connect_args,
     # Keep more connections open so requests don't wait for Supabase handshakes
     # Use conservative defaults to avoid exceeding hosted DB pool limits (Supabase pgbouncer)
     pool_size=getattr(settings, "DB_POOL_SIZE", 5),
     max_overflow=getattr(settings, "DB_MAX_OVERFLOW", 5),
     pool_timeout=getattr(settings, "DB_POOL_TIMEOUT", 15),      # fail fast instead of waiting 30s (default)
-    pool_pre_ping=True,   # drop stale connections before reuse
-    pool_recycle=300,     # recycle connections every 5 min
+    # No pool_pre_ping: it costs a full round trip to the database on every request. Connections that sat idle
+    # are pinged in _ping_if_idle instead, and every connection is replaced after 4 minutes.
+    pool_recycle=240,
 )
+
+
+@event.listens_for(engine, "checkin")
+def _remember_checkin(dbapi_connection, connection_record):
+    connection_record.info["checked_in_at"] = time.monotonic()
+
+
+@event.listens_for(engine, "checkout")
+def _ping_if_idle(dbapi_connection, connection_record, connection_proxy):
+    """Test a connection that sat idle before handing it out. A dead one is replaced by the pool."""
+    idle_since = connection_record.info.get("checked_in_at")
+    if idle_since is None or time.monotonic() - idle_since < settings.DB_IDLE_PING_SECONDS:
+        return
+    try:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("SELECT 1")
+        cursor.close()
+        dbapi_connection.rollback()
+    except Exception as error:
+        raise exc.DisconnectionError() from error
 
 
 def create_db_and_tables() -> None:
