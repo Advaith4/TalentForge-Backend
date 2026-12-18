@@ -180,6 +180,6 @@ def test_interview_actions_go_through_the_pipeline(application):
 
 def test_hiring_records_the_hired_stage(application):
     with Session(engine) as s:
-        hire_candidate(application["application"], HireApplicationReq(department="Finance"), s, application["hr"])
+        hire_candidate(application["application"], HireApplicationReq(department="Engineering"), s, application["hr"])
     assert _events(application)[-1][1:3] == ("Hired", "hire")
     assert "Welcome aboard" in [n.title for n in _notifications(application)]

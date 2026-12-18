@@ -3,7 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from src.api.dependencies import get_current_user
+from src.api.dependencies import ai_rate_limit, get_current_user
 from src.models import User
 from src.services.rag.access_control import RAGAccessControl
 from src.services.rag.chat_service import RAGChatService
@@ -43,7 +43,7 @@ def get_rag_access_control() -> RAGAccessControl:
     return RAGAccessControl()
 
 
-@router.post("/chat", response_model=RAGChatResponse)
+@router.post("/chat", response_model=RAGChatResponse, dependencies=[Depends(ai_rate_limit("chat"))])
 def rag_chat(
     body: RAGChatRequest,
     current_user: User = Depends(get_current_user),

@@ -14,7 +14,8 @@ from tasks.interview_task import (
     create_interview_start_task,
 )
 
-from src.ai.output import evaluation_or_heuristic, heuristic_evaluation
+from src.ai.guardrails import injection_check
+from src.ai.output import FLAGGED_REASON, evaluation_or_heuristic, heuristic_evaluation
 
 from .runtime import extract_json, run_with_retries
 
@@ -93,9 +94,16 @@ def run_interview_answer(
     conversation_history = conversation_history or []
     interviewer_persona = interviewer_persona or {}
 
-    if os.getenv("INTERVIEW_USE_LLM_ANSWER_EVAL", "1").lower() not in ("1", "true", "yes"):
-        # AI evaluation switched off: a labelled heuristic score, no invented feedback.
-        evaluation = heuristic_evaluation(answer, resume_context.get("skills"), current_focus_area)
+    ai_enabled = os.getenv("INTERVIEW_USE_LLM_ANSWER_EVAL", "1").lower() in ("1", "true", "yes")
+    injection = injection_check(answer, deep=True)
+    if injection.flagged:
+        logger.warning("Interview answer flagged as prompt injection by=%s reason=%s", injection.by, injection.reason)
+    if not ai_enabled or injection.flagged:
+        # A labelled heuristic score with no invented feedback: the AI is switched off, or the answer tries to
+        # instruct the AI (it never reaches the evaluator, so it can't talk its way to a high score).
+        evaluation = heuristic_evaluation(
+            answer, resume_context.get("skills"), current_focus_area,
+            **({"reason": FLAGGED_REASON, "flags": ["possible_prompt_injection"]} if injection.flagged else {}))
         score = evaluation["score"]
         focus = current_focus_area or (weak_areas[0] if weak_areas else domain_focus or "role fundamentals")
         phase_label = phase_name or "Interview"
@@ -190,19 +198,13 @@ def run_interview_answer(
     try:
         followup_json = run_with_retries(_run_followup)
     except Exception as e:
-        logger.warning("Followup question generation failed: %s; using fallback.", e)
-        import random
+        logger.warning("Followup question generation failed: %s; using a fixed follow-up.", type(e).__name__)
         focus = current_focus_area or (weak_areas[0] if weak_areas else "your recent work")
-        prompts = [
-            f"Could you elaborate more on your experience with {focus}?",
-            f"Can you provide a specific, real-world example of how you handled {focus}?",
-            f"What was the biggest challenge you faced when dealing with {focus}?",
-            f"Walk me through the technical decisions you made regarding {focus}."
-        ]
         followup_json = {
-            "question": random.choice(prompts),
+            "question": f"Can you give a specific, real example of how you handled {focus}: what you did, the "
+                        "trade-off you faced and the result?",
             "focus_area": focus,
-            "focus_type": "general"
+            "focus_type": "general",
         }
 
     new_diff = calculate_new_difficulty(current_diff, numeric_score)

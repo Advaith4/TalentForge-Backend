@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 import src.api.routes.applications as applications_route
 from src.database.connection import create_db_and_tables, engine
 from src.main import app
-from src.models import CandidateApplication, JobPosting, User
+from src.models import CandidateApplication, Department, Employee, JobPosting, User
 
 create_db_and_tables()
 client = TestClient(app)
@@ -150,11 +150,27 @@ def test_delete_job_with_applications_is_blocked_and_history_preserved(monkeypat
 def test_lifecycle_actions_require_management_role():
     hr_token = _register(f"job_auth_hr_{uuid.uuid4().hex[:8]}", "hr")
     candidate_token = _register(f"job_auth_candidate_{uuid.uuid4().hex[:8]}", "candidate")
-    manager_token = _register(f"job_auth_manager_{uuid.uuid4().hex[:8]}", "manager")
+    manager_name = f"job_auth_manager_{uuid.uuid4().hex[:8]}"
+    manager_token = _register(manager_name, "manager")
+    other_manager_name = f"job_auth_other_{uuid.uuid4().hex[:8]}"
+    other_manager_token = _register(other_manager_name, "manager")
+    with Session(engine) as session:  # managers act only on jobs in their own department
+        finance = Department(name=f"Finance {uuid.uuid4().hex[:8]}")
+        session.add(finance)
+        session.flush()
+        engineering = session.exec(select(Department).where(Department.name == "Engineering")).one()
+        for name, dept in ((manager_name, engineering), (other_manager_name, finance)):
+            user = session.exec(select(User).where(User.username == name)).one()
+            session.add(Employee(user_id=user.id, employee_code=f"E{uuid.uuid4().hex[:10]}",
+                                 department_id=dept.id, department=dept.name))
+        session.commit()
     job = _create_job(hr_token)
 
     candidate_close = client.post(f"/api/jobs/{job['id']}/close", headers=_headers(candidate_token))
     assert candidate_close.status_code == 403
+
+    other_close = client.post(f"/api/jobs/{job['id']}/close", headers=_headers(other_manager_token))
+    assert other_close.status_code == 404
 
     manager_close = client.post(f"/api/jobs/{job['id']}/close", headers=_headers(manager_token))
     assert manager_close.status_code == 200

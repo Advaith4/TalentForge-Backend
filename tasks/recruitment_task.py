@@ -1,5 +1,7 @@
 from crewai import Task
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
+
 
 def create_application_analysis_task(agent, resume_text: str, job: dict, parsed_resume: dict):
     description = """
@@ -8,15 +10,12 @@ You are TalentForge AI's recruitment intelligence layer.
 Analyze this candidate application against the job posting. Use only the evidence supplied.
 Return strict JSON only. No markdown. No prose outside JSON.
 
-JOB POSTING:
-Title: {title}
-Department: {department}
-Experience Required: {experience_required}
-Required Skills: {required_skills}
-Description:
-{description}
+{prompt_rules}
 
-CANDIDATE RESUME TEXT:
+JOB POSTING:
+{job}
+
+CANDIDATE RESUME (contact details and personal characteristics have been removed):
 {resume_text}
 
 PARSED RESUME:
@@ -46,13 +45,15 @@ STRICT JSON SHAPE:
   }}
 }}
 """.format(
-        title=job.get("title", ""),
-        department=job.get("department", ""),
-        experience_required=job.get("experience_required", ""),
-        required_skills=job.get("required_skills", ""),
-        description=job.get("description", ""),
-        resume_text=resume_text[:12000],
-        parsed_resume=parsed_resume,
+        prompt_rules=PROMPT_RULES,
+        job=as_data(
+            f"Title: {job.get('title', '')}\nDepartment: {job.get('department', '')}\n"
+            f"Experience Required: {job.get('experience_required', '')}\n"
+            f"Required Skills: {job.get('required_skills', '')}\nDescription:\n{job.get('description', '')}",
+            "job",
+        ),
+        resume_text=as_data(redact(resume_text)[:12000], "resume"),
+        parsed_resume=as_data(redact(str(parsed_resume)), "resume"),
     )
 
     return Task(

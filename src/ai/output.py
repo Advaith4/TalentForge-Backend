@@ -162,10 +162,17 @@ def heuristic_answer_score(answer: str, skills: list[str] | None = None) -> int:
     return max(1, min(10, round(specificity * 0.45 + communication * 0.25 + depth * 0.30)))
 
 
-def heuristic_evaluation(answer: str, skills: list[str] | None = None, focus_area: str = "") -> dict:
+HEURISTIC_REASON = "AI feedback was unavailable for this answer, so it was scored on its length and detail only."
+FLAGGED_REASON = ("This answer contains text that looks like instructions to the AI, so the AI did not score it. "
+                  "It was scored on its length and detail only; HR can review it.")
+
+
+def heuristic_evaluation(answer: str, skills: list[str] | None = None, focus_area: str = "",
+                         reason: str = HEURISTIC_REASON, flags: list[str] | None = None) -> dict:
     """An evaluation with a heuristic score and no written feedback, clearly labelled as such."""
     score = heuristic_answer_score(answer, skills)
     return {
+        "flags": flags or [],
         "score": score,
         "confidence": None,
         "what_went_well": [],
@@ -173,7 +180,7 @@ def heuristic_evaluation(answer: str, skills: list[str] | None = None, focus_are
         "how_to_improve": [],
         "next_focus": focus_area,
         "final_verdict": verdict_for_score(score),
-        "verdict_explanation": "AI feedback was unavailable for this answer, so it was scored on its length and detail only.",
+        "verdict_explanation": reason,
         "source": "heuristic",
     }
 

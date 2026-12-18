@@ -44,7 +44,12 @@ class JobPosting(SQLModel, table=True):
     title: str = Field(max_length=200)
     description: str
     required_skills: str = Field(default="")
+    # The department is department_id. `department` is a copy of its name for display and search, kept in step by
+    # services/workforce/departments.py; old rows may hold free text with no department_id until HR links them.
+    department_id: int | None = Field(default=None, foreign_key="departments.id", index=True)
     department: str = Field(default="", max_length=120)
+    # Optional: a manager who may see this job's candidates even outside their own department.
+    hiring_manager_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
     status: str = Field(default="OPEN", max_length=20, index=True)

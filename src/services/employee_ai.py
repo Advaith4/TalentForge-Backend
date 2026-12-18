@@ -2,6 +2,7 @@ import logging
 import re
 from typing import Any
 
+from src.ai.guardrails import PROMPT_RULES, as_data
 from src.ai.output import parse_json_object
 from src.models import Employee
 
@@ -45,9 +46,10 @@ def _run_ai_skill_gap(employee: Employee, role_expectations: str) -> dict[str, A
     task = Task(
         description=(
             "Return strict JSON with keys: missing_skills, growth_areas, learning_suggestions, summary.\n"
+            f"{PROMPT_RULES}\n"
             f"Employee designation: {employee.designation}\n"
-            f"Employee skills: {employee.skills}\n"
-            f"Role expectations: {role_expectations}\n"
+            f"Employee skills: {as_data(employee.skills, 'resume')}\n"
+            f"Role expectations: {as_data(role_expectations, 'job')}\n"
         ),
         expected_output="Strict JSON only.",
         agent=agent,

@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.ai.output import evaluation_or_heuristic
-from src.api.dependencies import get_current_user
+from src.api.dependencies import ai_rate_limit, get_current_user
 from src.api.routes.interview_intelligence import router as intelligence_router
 from src.database.connection import get_session
 from src.models import (
@@ -39,6 +39,7 @@ from src.models import (
     User,
 )
 from src.resume_lab import analyze_resume, dumps_json, load_json_field, parse_resume
+from src.services.recruitment import scope
 from src.services.interview_status import (
     INTERVIEW_STATUS_ACTIVE,
     INTERVIEW_STATUS_ANALYZING,
@@ -393,9 +394,9 @@ def _enqueue_hiring_intelligence_if_needed(
     logger.info("hiring_intelligence_enqueued session_id=%s", rec.id)
     return True
 
-@router.post("/start")
-@router.post("/start-for-application")
-@router.post("/start-from-resume")
+@router.post("/start", dependencies=[Depends(ai_rate_limit("interview"))])
+@router.post("/start-for-application", dependencies=[Depends(ai_rate_limit("interview"))])
+@router.post("/start-from-resume", dependencies=[Depends(ai_rate_limit("interview"))])
 def start_interview(
     req: StartForApplicationReq,
     db: Session = Depends(get_session),
@@ -677,7 +678,7 @@ def record_proctoring_violation(
     }
 
 
-@router.post("/answer")
+@router.post("/answer", dependencies=[Depends(ai_rate_limit("interview"))])
 def submit_answer(
     req: AnswerReq,
     background_tasks: BackgroundTasks,
@@ -1220,7 +1221,7 @@ def delete_session(
     return {"message": "Session deleted"}
 
 
-@router.post("/{session_id}/credibility")
+@router.post("/{session_id}/credibility", dependencies=[Depends(ai_rate_limit("analysis"))])
 def get_credibility_report(
     session_id: int,
     force: bool = False,
@@ -1238,6 +1239,8 @@ def get_credibility_report(
         raise HTTPException(status_code=404, detail="Interview session not found.")
     if current_user.role not in ("hr", "manager", "admin") and rec.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Unauthorized access to this credibility report.")
+    if current_user.role == "manager" and rec.user_id != current_user.id:
+        scope.require_interview(db, current_user, session_id)
 
     try:
         report = analyze_credibility(db, session_id, force=force)
@@ -1252,7 +1255,7 @@ def get_credibility_report(
 router.include_router(intelligence_router)
 
 
-@router.post("/transcribe")
+@router.post("/transcribe", dependencies=[Depends(ai_rate_limit("interview"))])
 async def transcribe_audio(
     audio_file: UploadFile = File(...),
     duration_seconds: float | None = Form(default=None),

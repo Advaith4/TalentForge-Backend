@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from src.api.dependencies import get_current_user, require_roles
+from src.api.dependencies import ai_rate_limit, get_current_user, require_roles
 from src.api.routes.employee_time import router as time_router
 from src.database.connection import get_session
 from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
@@ -26,6 +26,7 @@ from src.models import (
     User,
 )
 from src.services.employee_ai import analyze_skill_gap
+from src.services.workforce import departments as dept_service
 from src.services.workforce.projections import (
     _attendance_payload,
     _get_employee_for_user,
@@ -295,7 +296,7 @@ def my_skill_gap(
     return {"success": True, "has_analysis": True, "analysis": _skill_gap_payload(analysis)}
 
 
-@router.post("/skill-gap/me/analyze")
+@router.post("/skill-gap/me/analyze", dependencies=[Depends(ai_rate_limit("analysis"))])
 def analyze_my_skill_gap(
     req: SkillGapReq,
     session: Session = Depends(get_session),
@@ -609,9 +610,8 @@ def update_employee_profile(
     
     for k, v in data.items():
         if k == "department_id":
-            dept = session.get(Department, v)
-            if dept:
-                emp.department = dept.name
+            dept_service.assign(emp, dept_service.resolve(session, department_id=v))
+            continue
         elif k == "designation_id":
             desig = session.get(Designation, v)
             if desig:

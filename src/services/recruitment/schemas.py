@@ -12,6 +12,8 @@ class StageChangeReq(BaseModel):
 
 
 class HireApplicationReq(BaseModel):
+    # The new employee's department: department_id, or an existing department's exact name. Defaults to the job's.
+    department_id: int | None = None
     department: str = Field(default="", max_length=120)
     designation: str = Field(default="", max_length=120)
     salary: float | None = None

@@ -4,7 +4,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from src.api.dependencies import get_current_user
+from src.api.dependencies import ai_rate_limit, get_current_user
 from src.models import User
 from src.services.tafo.service import TafoChatService, TafoUnavailable
 
@@ -27,7 +27,7 @@ def get_tafo_service() -> TafoChatService:
     return _service
 
 
-@router.post("/chat")
+@router.post("/chat", dependencies=[Depends(ai_rate_limit("chat"))])
 def tafo_chat(
     body: TafoChatRequest,
     current_user: User = Depends(get_current_user),

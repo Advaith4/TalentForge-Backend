@@ -12,6 +12,7 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
 from src.ai.output import parse_json_object
 from src.models import (
     CandidateApplication,
@@ -130,15 +131,16 @@ Description: {job.description[:500]}
 """
 
     prompt = f"""You are a hiring intelligence analyst. Compare the candidate's resume claims against their interview responses.
+{PROMPT_RULES}
 
 JOB CONTEXT:
-{job_context}
+{as_data(job_context, 'job')}
 
 RESUME CLAIMS (skills claimed):
-{json.dumps(claims, indent=2)}
+{as_data(redact(json.dumps(claims, indent=2)), 'resume')}
 
 INTERVIEW QUESTIONS AND ANSWERS WITH SCORES:
-{json.dumps(qa_pairs, indent=2)}
+{as_data(redact(json.dumps(qa_pairs, indent=2)), 'transcript')}
 
 SCORES SUMMARY:
 {json.dumps(scores_summary, indent=2)}

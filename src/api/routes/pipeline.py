@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
 from src.api.dependencies import require_roles
+from src.services.recruitment import scope
 from src.database.connection import get_session
 from src.models import User
 from src.services.recruitment.queries import pipeline_board
@@ -27,4 +28,5 @@ def get_pipeline_board(
 
     Pass `stage` to page through one column: only that column gets cards.
     """
-    return pipeline_board(session, job_id=job_id, query=q, sort=sort, limit=limit, offset=offset, stage=stage)
+    return pipeline_board(session, job_id=job_id, query=q, sort=sort, limit=limit, offset=offset, stage=stage,
+                          job_condition=scope.job_condition(session, current_user))

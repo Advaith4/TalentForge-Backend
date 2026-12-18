@@ -2,6 +2,7 @@
 import logging
 import time
 
+from src.ai.guardrails import answer_check, injection_check
 from src.models import User
 from src.services.rag.access_control import RAGAccessControl
 from src.services.rag.chat_service import RAGChatService
@@ -39,8 +40,11 @@ class TafoUnavailable(RuntimeError):
 
 class TafoChatService:
     def __init__(self, rag: RAGChatService | None = None, models: TafoModels | None = None,
-                 access: RAGAccessControl | None = None, records=records_for):
+                 access: RAGAccessControl | None = None, records=records_for,
+                 input_check=injection_check, output_check=answer_check):
         self.records = records
+        self.input_check = input_check
+        self.output_check = output_check
         self.rag = rag or RAGChatService()
         self.models = models or TafoModels()
         self.access = access or RAGAccessControl()
@@ -53,6 +57,11 @@ class TafoChatService:
         kind = intents.classify(text)
         if kind != intents.QUESTION:
             return self._result(canned_reply(kind, user), kind=kind)
+        guard = self.input_check(text)
+        if guard.flagged:
+            logger.warning("Tafo blocked a message user_id=%s role=%s by=%s reason=%s", user.id, user.role, guard.by,
+                           guard.reason)
+            return self._result(canned_reply("blocked", user), kind="blocked")
 
         # Only collections and records this user's role may see; candidates only their own.
         plan = self.access.build_plan(user)
@@ -69,6 +78,10 @@ class TafoChatService:
             raise TafoUnavailable("No AI model is available.")
         logger.info("Tafo reply user_id=%s role=%s kind=%s model=%s sources=%d %.1fs", user.id, user.role, kind,
                     completion.model.label, len(gathered.sources), time.monotonic() - started)
+        verdict = self.output_check(completion.text)
+        if verdict.flagged:
+            logger.warning("Tafo withheld an answer user_id=%s role=%s reason=%s", user.id, user.role, verdict.reason)
+            return self._result(canned_reply("withheld", user), kind="withheld", model=completion.model.label)
         sources = used_sources(completion.text, live.sources + gathered.sources)
         return self._result(completion.text, kind=kind, sources=sources,
                             collections_used=gathered.collections_used, model=completion.model.label)

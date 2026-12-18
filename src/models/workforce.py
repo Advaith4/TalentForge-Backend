@@ -26,7 +26,9 @@ class Employee(SQLModel, table=True):
     status: str = Field(default="Active", max_length=30)
     work_location: str | None = Field(default=None, max_length=100)
     manager_id: int | None = Field(default=None, foreign_key="users.id")
-    department_id: int | None = Field(default=None, foreign_key="departments.id")
+    # The department is department_id; `department` above is a copy of its name, kept in step by
+    # services/workforce/departments.py. Old rows may hold free text with no department_id until HR links them.
+    department_id: int | None = Field(default=None, foreign_key="departments.id", index=True)
     designation_id: int | None = Field(default=None, foreign_key="designations.id")
     certifications: str = Field(default="", max_length=1000)
     years_of_experience: float | None = None

@@ -3,6 +3,7 @@ import logging
 
 import litellm
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
 from src.ai.output import MockInterviewSummary, parse_model
 from src.services.llm_router import get_completion_model
 
@@ -34,8 +35,10 @@ Role: {role}
 Difficulty Level: {difficulty}/10
 Candidate Average Score: {average_score:.1f}/10
 
+{PROMPT_RULES}
+
 CANDIDATE RESUME CONTEXT:
-{json.dumps(resume_context, indent=2)}
+{as_data(redact(json.dumps(resume_context, indent=2)), 'resume')}
 
 Generate a candidate-facing, constructive, and actionable summary of their performance.
 
@@ -59,7 +62,7 @@ REQUIRED JSON SCHEMA:
 
     messages = [
         {"role": "system", "content": system_prompt},
-        {"role": "user", "content": f"INTERVIEW TRANSCRIPT:\n{chat_log}"}
+        {"role": "user", "content": f"INTERVIEW TRANSCRIPT:\n{as_data(redact(chat_log), 'transcript')}"}
     ]
 
     try:

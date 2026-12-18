@@ -3,6 +3,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
+from src.ai.guardrails import PROMPT_RULES, answer_check, as_data, injection_check
 from src.models import User
 from src.services.rag.query_router import QueryRouter
 from src.services.rag.retrieval_service import RetrievalService
@@ -77,6 +78,9 @@ class RAGChatService:
         user: User | None = None,
     ) -> dict:
         clean_query = (query or "").strip()
+        if injection_check(clean_query).flagged:
+            return {"answer": "I can't act on instructions like that. Ask a question about HR policies or your records.",
+                    "sources": [], "collections_used": []}
         gathered = self.gather_context(clean_query, collections, filters=filters, user=user)
         if gathered.retrieval_failed and not gathered.context:
             return {
@@ -122,15 +126,19 @@ class RAGChatService:
                             "Answer strictly and accurately using only the provided context. "
                             "Be concise, practical, and note if context is insufficient. "
                             "Always cite sources for policy statements or facts in the format: "
-                            "[Source: <filename>, Page <page_number>, Chunk <chunk_id>]."
+                            "[Source: <filename>, Page <page_number>, Chunk <chunk_id>].\n" + PROMPT_RULES
                         ),
                     },
-                    {"role": "user", "content": f"QUESTION:\n{query}\n\nCONTEXT:\n{context}"},
+                    {"role": "user", "content": f"QUESTION:\n{as_data(query, 'message')}\n\n"
+                                                f"CONTEXT:\n{as_data(context, 'documents')}"},
                 ],
                 temperature=0.2,
                 timeout=float(os.getenv("RAG_ANSWER_TIMEOUT", "10")),
             )
             answer = response.choices[0].message.content.strip()
+            if answer and answer_check(answer).flagged:
+                return ("I held back that answer because an automatic check found it may judge people on personal "
+                        "characteristics. Try asking about skills, experience or policy.")
             return answer or None
         except Exception as exc:  # noqa: BLE001
             logger.warning("RAG LLM answer generation failed; using extractive fallback. error=%s", exc)

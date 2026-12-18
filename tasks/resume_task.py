@@ -1,17 +1,19 @@
 from crewai import Task
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
 
-# Legacy implementation for /api/analyze UI
+
 def create_resume_analysis_task(agent, resume_content, target_role=""):
     role_ctx = f"Target Role: {target_role}\n" if target_role else "Target Role: General Software Engineering\n"
     description = f"""
 You are Jobify Resume Lab: a Senior Technical Recruiter and ATS Specialist.
 Analyze the resume deeply and return ONLY strict JSON. Provide practical, real-world insights that actually attract recruiters.
+{PROMPT_RULES}
 
 ---------------------
 {role_ctx}
-RESUME:
-{resume_content}
+RESUME (contact details and personal characteristics removed):
+{as_data(redact(resume_content), 'resume')}
 ---------------------
 
 CRITICAL RULES:

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.ai.orchestration.interview import run_interview_answer, run_interview_start
-from src.api.dependencies import get_current_user
+from src.api.dependencies import ai_rate_limit, get_current_user
 from src.database.connection import get_session
 from src.models import MockInterviewSession, Resume, User
 from src.resume_lab import analyze_resume, dumps_json, load_json_field, parse_resume
@@ -47,7 +47,7 @@ class AnswerReq(BaseModel):
     session_id: str
     answer: str
 
-@router.post("/start")
+@router.post("/start", dependencies=[Depends(ai_rate_limit("interview"))])
 def start_mock_interview(
     req: StartMockReq,
     db: Session = Depends(get_session),
@@ -225,7 +225,7 @@ def start_mock_interview(
         "total_questions": 10,
     }
 
-@router.post("/answer")
+@router.post("/answer", dependencies=[Depends(ai_rate_limit("interview"))])
 def submit_mock_answer(
     req: AnswerReq,
     db: Session = Depends(get_session),
@@ -431,7 +431,7 @@ def submit_mock_answer(
 from src.services.mock_interview_summary import generate_mock_interview_summary
 
 
-@router.post("/{session_id}/complete")
+@router.post("/{session_id}/complete", dependencies=[Depends(ai_rate_limit("interview"))])
 def complete_mock_interview(
     session_id: str,
     db: Session = Depends(get_session),

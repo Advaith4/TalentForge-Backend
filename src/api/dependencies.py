@@ -2,10 +2,13 @@
 src/api/dependencies.py
 FastAPI dependency injectors — DB session and JWT-authenticated current user.
 """
+import os
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlmodel import Session, select
 
+from src.core.auth_throttle import AuthThrottle
 from src.core.security import decode_token
 from src.database.connection import get_session
 from src.models import USER_ROLES, User
@@ -83,3 +86,34 @@ def require_roles(*roles: str):
 candidate_required = require_roles("candidate")
 management_required = require_roles("hr", "manager", "admin")
 hr_admin_required = require_roles("hr", "admin")
+
+
+# Per-user limits on AI features, so one account can't run up the free AI quota for everyone. Limits are per API
+# worker process. Override with AI_RATE_LIMIT_<FEATURE>=per_minute,per_hour, e.g. AI_RATE_LIMIT_CHAT=20,300.
+_AI_LIMITS = {"chat": (20, 300), "analysis": (10, 60), "interview": (30, 400)}
+_ai_throttles: dict[str, AuthThrottle] = {}
+
+
+def _ai_throttle(feature: str) -> AuthThrottle:
+    if feature not in _ai_throttles:
+        per_minute, per_hour = _AI_LIMITS[feature]
+        override = os.getenv(f"AI_RATE_LIMIT_{feature.upper()}", "")
+        try:
+            per_minute, per_hour = (int(part) for part in override.split(",")) if override else (per_minute, per_hour)
+        except ValueError:
+            pass
+        _ai_throttles[feature] = AuthThrottle(
+            per_minute, per_hour, message="You're sending AI requests too quickly. Wait a moment and try again.")
+    return _ai_throttles[feature]
+
+
+def ai_rate_limit(feature: str):
+    """Dependency limiting how often one user may call an AI feature ("chat", "analysis" or "interview")."""
+    if feature not in _AI_LIMITS:
+        raise ValueError(f"Unknown AI feature: {feature}")
+
+    def dependency(current_user: User = Depends(get_current_user)) -> User:
+        _ai_throttle(feature).check(f"user:{current_user.id}")
+        return current_user
+
+    return dependency

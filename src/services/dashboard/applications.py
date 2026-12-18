@@ -33,6 +33,8 @@ def job_payload(job: JobPosting) -> dict[str, Any]:
         "description": job.description,
         "required_skills": job.required_skills,
         "department": job.department,
+        "department_id": job.department_id,
+        "hiring_manager_id": job.hiring_manager_id,
         "salary_range": job.salary_range,
         "experience_required": job.experience_required,
         "status": job.status or "OPEN",

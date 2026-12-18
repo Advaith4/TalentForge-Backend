@@ -21,7 +21,7 @@ BOARD_SORTS = ("recent", "fit")
 
 
 def pipeline_board(session: Session, *, job_id: int | None = None, query: str = "", sort: str = "recent",
-                   limit: int = 50, offset: int = 0, stage: str | None = None) -> dict:
+                   limit: int = 50, offset: int = 0, stage: str | None = None, job_condition=None) -> dict:
     """Every stage with its count and `limit` cards from `offset`, filtered by job and by a name or job-title search.
 
     With `stage`, only that column gets cards (to page through it); counts still cover every stage.
@@ -32,7 +32,7 @@ def pipeline_board(session: Session, *, job_id: int | None = None, query: str = 
         raise HTTPException(status_code=422, detail=f"Sort by one of: {', '.join(BOARD_SORTS)}.")
     column = canonical_stage(stage) if stage else None
 
-    filters = []
+    filters = [] if job_condition is None else [job_condition]  # a manager: their department's jobs only
     if job_id is not None:
         filters.append(CandidateApplication.job_id == job_id)
     if query.strip():
@@ -69,7 +69,8 @@ def pipeline_board(session: Session, *, job_id: int | None = None, query: str = 
                 *([ranked.c.status == column] if column else [])).order_by(ranked.c.rank)).all(),
         jobs=lambda s: s.exec(
             select(JobPosting.id, JobPosting.title)
-            .where(JobPosting.id.in_(select(CandidateApplication.job_id)))
+            .where(JobPosting.id.in_(select(CandidateApplication.job_id)),
+                   *([] if job_condition is None else [job_condition]))
             .order_by(JobPosting.title, JobPosting.id)
         ).all(),
     )

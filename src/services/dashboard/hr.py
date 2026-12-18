@@ -17,23 +17,29 @@ from src.services.recruitment_ai import analysis_payload
 from .applications import job_payload
 
 
-def hr_projection(session: Session):
+def hr_projection(session: Session, job_condition=None):
     """
     Single endpoint that returns jobs + applications + candidates together.
     Replaces 3 separate API calls with 5 optimised batch queries.
+
+    ``job_condition`` limits everything to jobs matching it (a manager sees their own department's jobs only);
+    candidates are then only those who applied to those jobs.
     """
     # Related rows are selected through subqueries rather than lists of ids, so no read waits for another and
     # all of them run at the same time (see read_in_parallel).
-    application_ids = select(CandidateApplication.id)
+    job_ids = select(JobPosting.id) if job_condition is None else select(JobPosting.id).where(job_condition)
+    application_ids = select(CandidateApplication.id).where(CandidateApplication.job_id.in_(job_ids))
+    applicant_ids = select(CandidateApplication.candidate_user_id).where(CandidateApplication.job_id.in_(job_ids))
     rows = read_in_parallel(
         session,
-        jobs=lambda s: s.exec(select(JobPosting).order_by(JobPosting.created_at.desc())).all(),
+        jobs=lambda s: s.exec(
+            select(JobPosting).where(JobPosting.id.in_(job_ids)).order_by(JobPosting.created_at.desc())
+        ).all(),
         applications=lambda s: s.exec(
-            select(CandidateApplication).order_by(CandidateApplication.application_date.desc())
+            select(CandidateApplication).where(CandidateApplication.id.in_(application_ids))
+            .order_by(CandidateApplication.application_date.desc())
         ).all(),
-        applicants=lambda s: s.exec(
-            select(User).where(User.id.in_(select(CandidateApplication.candidate_user_id)))
-        ).all(),
+        applicants=lambda s: s.exec(select(User).where(User.id.in_(applicant_ids))).all(),
         analyses=lambda s: s.exec(
             select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id.in_(application_ids))
         ).all(),
@@ -46,7 +52,9 @@ def hr_projection(session: Session):
             select(InterviewIntelligenceReport).where(InterviewIntelligenceReport.application_id.in_(application_ids))
         ).all(),
         candidates=lambda s: s.exec(
-            select(User).where(User.role == "candidate").order_by(User.created_at.desc())
+            select(User).where(User.role == "candidate",
+                               *([] if job_condition is None else [User.id.in_(applicant_ids)]))
+            .order_by(User.created_at.desc())
         ).all(),
     )
     jobs = rows["jobs"]

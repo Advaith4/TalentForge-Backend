@@ -91,6 +91,7 @@ def create_db_and_tables() -> None:
     _ensure_profile_completion_tables()
     _ensure_profile_prepopulated_column()
     _ensure_job_status_column()
+    _ensure_job_department_columns()
     _ensure_profile_documents_file_data_columns()
     _ensure_company_documents_table()
     _ensure_phase1_agentic_columns_and_tables()
@@ -606,6 +607,31 @@ def _ensure_job_status_column() -> None:
             session.commit()
     except Exception as exc:
         logger.warning("Job status column migration skipped: %s", exc)
+def _ensure_job_department_columns() -> None:
+    """Legacy-mode copy of migration 0005: link jobs to departments and hiring managers."""
+    unique_match = (
+        "SELECT d.id, d.name, lower(btrim(d.name)) AS key FROM departments d "
+        "WHERE (SELECT count(*) FROM departments o WHERE lower(btrim(o.name)) = lower(btrim(d.name))) = 1"
+    )
+    statements = [
+        "ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS department_id INTEGER REFERENCES departments(id)",
+        "ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS hiring_manager_id INTEGER REFERENCES users(id)",
+        "CREATE INDEX IF NOT EXISTS ix_job_postings_department_id ON job_postings (department_id)",
+        "CREATE INDEX IF NOT EXISTS ix_job_postings_hiring_manager_id ON job_postings (hiring_manager_id)",
+        "CREATE INDEX IF NOT EXISTS ix_employees_department_id ON employees (department_id)",
+    ] + [
+        f"UPDATE {table} t SET department_id = m.id, department = m.name FROM ({unique_match}) m "
+        f"WHERE t.department_id IS NULL AND lower(btrim(t.department)) = m.key"
+        for table in ("job_postings", "employees")
+    ]
+    try:
+        with engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement))
+    except Exception as exc:
+        logger.warning("Job department columns migration skipped: %s", exc)
+
+
 def _ensure_profile_documents_file_data_columns() -> None:
     try:
         statements = [

@@ -37,7 +37,23 @@ class RAGAccessControl:
             for collection in PRIVATE_CANDIDATE_COLLECTIONS:
                 if collection in selected:
                     filters[collection] = user_filter
+        if user.role == "manager":
+            # Candidate profiles and interview reports only for jobs in the manager's own department
+            # (see services/recruitment/scope.py). Job descriptions are public, so they stay unfiltered.
+            job_ids = [str(job_id) for job_id in self._manager_job_ids(user)]
+            for collection in PRIVATE_CANDIDATE_COLLECTIONS:
+                if collection in selected:
+                    filters[collection] = {"job_id": {"$in": job_ids}}
         return RAGAccessPlan(collections=list(selected), filters=filters)
+
+    def _manager_job_ids(self, user: User) -> list[int]:
+        from sqlmodel import Session
+
+        from src.database.connection import engine
+        from src.services.recruitment import scope
+
+        with Session(engine) as session:
+            return scope.visible_job_ids(session, user) or []
 
     def _allowed_collections(self, user: User) -> list[str]:
         if user.role in HR_ROLES:
