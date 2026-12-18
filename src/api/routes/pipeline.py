@@ -20,6 +20,11 @@ def get_pipeline_board(
     q: Annotated[str, Query(max_length=100)] = "",
     sort: str = "recent",
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    stage: str | None = None,
 ):
-    """Stages in board order, each with its total count and its first `limit` cards."""
-    return pipeline_board(session, job_id=job_id, query=q, sort=sort, limit=limit)
+    """Stages in board order, each with its total count and `limit` cards from `offset`.
+
+    Pass `stage` to page through one column: only that column gets cards.
+    """
+    return pipeline_board(session, job_id=job_id, query=q, sort=sort, limit=limit, offset=offset, stage=stage)

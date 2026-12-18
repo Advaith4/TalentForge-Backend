@@ -15,19 +15,22 @@ from src.models import (
 )
 from src.shared.time import utc_now_naive
 
-from .pipeline import ALLOWED_MOVES
+from .pipeline import ALLOWED_MOVES, canonical_stage
 
 BOARD_SORTS = ("recent", "fit")
 
 
 def pipeline_board(session: Session, *, job_id: int | None = None, query: str = "", sort: str = "recent",
-                   limit: int = 50) -> dict:
-    """Every stage with its count and its first `limit` cards, filtered by job and by a name or job-title search.
+                   limit: int = 50, offset: int = 0, stage: str | None = None) -> dict:
+    """Every stage with its count and `limit` cards from `offset`, filtered by job and by a name or job-title search.
+
+    With `stage`, only that column gets cards (to page through it); counts still cover every stage.
 
     Three reads, run at the same time: counts, cards (ranked per stage in the database) and the jobs to filter by.
     """
     if sort not in BOARD_SORTS:
         raise HTTPException(status_code=422, detail=f"Sort by one of: {', '.join(BOARD_SORTS)}.")
+    column = canonical_stage(stage) if stage else None
 
     filters = []
     if job_id is not None:
@@ -62,7 +65,8 @@ def pipeline_board(session: Session, *, job_id: int | None = None, query: str = 
                    JobPosting.department, ApplicationAIAnalysis.fit_score, ApplicationAIAnalysis.recommendation)
             .select_from(CandidateApplication)
             .join(ranked, ranked.c.id == CandidateApplication.id)
-        ).where(ranked.c.rank <= limit).order_by(ranked.c.rank)).all(),
+        ).where(ranked.c.rank > offset, ranked.c.rank <= offset + limit,
+                *([ranked.c.status == column] if column else [])).order_by(ranked.c.rank)).all(),
         jobs=lambda s: s.exec(
             select(JobPosting.id, JobPosting.title)
             .where(JobPosting.id.in_(select(CandidateApplication.job_id)))
@@ -95,12 +99,14 @@ def pipeline_board(session: Session, *, job_id: int | None = None, query: str = 
         "stage": stage,
         "count": counts.get(stage, 0),
         "cards": cards_by_stage[stage],
-        "has_more": counts.get(stage, 0) > len(cards_by_stage[stage]),
+        "has_more": counts.get(stage, 0) > offset + len(cards_by_stage[stage]),
     } for stage in APPLICATION_STAGES]
     return {
         "stages": stages,
         "total": sum(counts.values()),
         "limit": limit,
+        "offset": offset,
+        "stage": column,
         "sort": sort,
         "jobs": [{"id": job_id_, "title": title} for job_id_, title in rows["jobs"]],
         # The board's drag-and-drop rules, so the frontend doesn't keep its own copy. Hired is reached by hiring.

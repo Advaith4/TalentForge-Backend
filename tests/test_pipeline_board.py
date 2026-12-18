@@ -93,6 +93,15 @@ def test_board_search_sort_and_limit(board):
     assert escaped["total"] == 0  # % is searched for literally, not as a wildcard
 
 
+def test_board_pages_through_one_stage(board):
+    with Session(engine) as s:
+        second = pipeline_board(s, job_id=board["job"], sort="fit", limit=1, offset=1, stage="applied")
+    applied = _stage(second, "Applied")
+    assert ([c["id"] for c in applied["cards"]], applied["count"], applied["has_more"]) == ([board["ben"]], 2, False)
+    assert _stage(second, "Shortlisted")["cards"] == [] and _stage(second, "Shortlisted")["count"] == 1
+    assert (second["offset"], second["stage"]) == (1, "Applied")
+
+
 def test_board_reads_in_three_queries(board):
     seen = []
     listener = lambda *args: seen.append(args[2])  # noqa: E731
@@ -112,6 +121,8 @@ def test_board_and_history_endpoints(board):
     assert response.json()["total"] == 4
     assert client.get("/api/pipeline", params={"sort": "name"}, headers=hr).status_code == 422
     assert client.get("/api/pipeline", params={"limit": 0}, headers=hr).status_code == 422
+    assert client.get("/api/pipeline", params={"offset": -1}, headers=hr).status_code == 422
+    assert client.get("/api/pipeline", params={"stage": "Offer"}, headers=hr).status_code == 422
 
     history = client.get(f"/api/applications/{board['ana']}/stage-history", headers=hr)
     assert history.status_code == 200, history.text
