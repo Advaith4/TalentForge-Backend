@@ -84,7 +84,7 @@ class _PgVectorCollectionProxy:
 
 
 class ChromaService:
-    """Vector store service backed by pgvector on PostgreSQL or local ChromaDB in tests/SQLite."""
+    """Vector store service backed by pgvector on PostgreSQL or local ChromaDB when a storage path is given."""
 
     def __init__(self, storage_path: str | Path | None = None):
         env_path = os.getenv("RAG_CHROMA_PATH")
