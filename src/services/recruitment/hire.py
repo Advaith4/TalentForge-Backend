@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import date
 from typing import Any
@@ -28,6 +29,8 @@ from src.services.workforce import departments as dept_service
 from src.shared.time import utc_now_naive
 
 from .pipeline import HIRED, move_stage
+
+logger = logging.getLogger(__name__)
 from .schemas import HireApplicationReq
 
 
@@ -233,7 +236,12 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
         session.commit()
     except Exception as exc:
         session.rollback()
-        raise HTTPException(status_code=409, detail=f"Could not create employee record: {exc}") from exc
+        # The database message can name tables, columns and values; log it, don't send it to the browser.
+        logger.exception("hire_failed application_id=%s", application_id)
+        raise HTTPException(
+            status_code=409,
+            detail="Could not create the employee record. Check that the employee code isn't already in use, then try again.",
+        ) from exc
 
     session.refresh(employee)
     session.refresh(application)

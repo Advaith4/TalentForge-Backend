@@ -1255,11 +1255,17 @@ def get_credibility_report(
 router.include_router(intelligence_router)
 
 
+# Whisper's own upload limit is 25 MB; thirty minutes of browser audio (Opus) is well under it.
+MAX_TRANSCRIBE_BYTES = 25 * 1024 * 1024
+MAX_TRANSCRIBE_SECONDS = 1800
+TRANSCRIBE_EXTENSIONS = {".webm", ".ogg", ".oga", ".wav", ".mp3", ".m4a", ".mp4", ".mpeg", ".mpga", ".flac"}
+
+
 @router.post("/transcribe", dependencies=[Depends(ai_rate_limit("interview"))])
 async def transcribe_audio(
     audio_file: UploadFile = File(...),
-    duration_seconds: float | None = Form(default=None),
-    request_id: str | None = Form(default=None),
+    duration_seconds: float | None = Form(default=None, ge=0, le=MAX_TRANSCRIBE_SECONDS),
+    request_id: str | None = Form(default=None, max_length=100),
     current_user: User = Depends(get_current_user),
 ):
     """Transcribe an audio file using Groq Whisper."""
@@ -1281,10 +1287,17 @@ async def transcribe_audio(
     if audio_file.filename:
         _, ext = os.path.splitext(audio_file.filename)
         if ext:
-            suffix = ext
+            suffix = ext.lower()
+    if suffix not in TRANSCRIBE_EXTENSIONS:
+        raise HTTPException(status_code=415, detail="Record again: this audio format isn't supported.")
+
+    content = await audio_file.read(MAX_TRANSCRIBE_BYTES + 1)
+    if len(content) > MAX_TRANSCRIBE_BYTES:
+        raise HTTPException(status_code=413, detail="This recording is too long. Keep each answer under 30 minutes.")
+    if not content:
+        raise HTTPException(status_code=422, detail="The recording is empty. Record your answer again.")
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        content = await audio_file.read()
         tmp.write(content)
         tmp_path = tmp.name
 

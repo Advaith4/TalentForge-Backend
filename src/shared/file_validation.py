@@ -25,15 +25,15 @@ def safe_filename(filename: str | None) -> str:
 
 def validate_document(content: bytes, filename: str, *, pdf_only: bool = False) -> str:
     if len(content) > MAX_DOCUMENT_BYTES:
-        raise HTTPException(status_code=413, detail="Document exceeds 5 MB upload limit.")
+        raise HTTPException(status_code=413, detail="This file is larger than 5 MB. Upload a smaller file.")
 
     suffix = PurePosixPath(filename).suffix.lower()
     if (pdf_only and suffix != ".pdf") or suffix not in DOCUMENT_FORMATS:
-        raise HTTPException(status_code=415, detail="Unsupported document type.")
+        raise HTTPException(status_code=415, detail="Upload a PDF, Word document (DOC or DOCX), JPG or PNG." if not pdf_only else "Upload a PDF file.")
 
     mime_type, signature = DOCUMENT_FORMATS[suffix]
     if not content.startswith(signature) or (suffix == ".docx" and not is_word_archive(content)):
-        raise HTTPException(status_code=415, detail="File content does not match its document type.")
+        raise HTTPException(status_code=415, detail="This file is damaged or isn't really the type its name says. Save it again and upload the new copy.")
     return mime_type
 
 
