@@ -16,7 +16,7 @@ openai
 appdirs
 python-jose[cryptography]
 bcrypt==4.0.1
-sqlmodel
+sqlmodel==0.0.44
 psycopg2-binary>=2.9.9
 pytest
 litellm

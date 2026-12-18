@@ -23,10 +23,10 @@ _db_url = _normalize_db_url(settings.DATABASE_URL)
 if not _db_url:
     raise RuntimeError("DATABASE_URL is required. Configure the Supabase PostgreSQL connection string in .env.")
 
-# SQLite and PostgreSQL use different driver connection arguments.
-_connect_args = {"check_same_thread": False, "timeout": 30.0} if _db_url.startswith("sqlite") else {}
-if _db_url.startswith("postgresql"):
-    _connect_args["connect_timeout"] = settings.DATABASE_CONNECT_TIMEOUT
+if not _db_url.startswith("postgresql"):
+    raise RuntimeError("DATABASE_URL must be a PostgreSQL connection string (postgresql://...).")
+
+_connect_args = {"connect_timeout": settings.DATABASE_CONNECT_TIMEOUT}
 
 engine = create_engine(
     _db_url,
@@ -45,7 +45,7 @@ engine = create_engine(
 def create_db_and_tables() -> None:
     import src.models  # noqa: F401
 
-    if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+    if settings.AUTO_CREATE_DB_SCHEMA:
         SQLModel.metadata.create_all(engine)
     _ensure_user_role_column()
     _ensure_user_active_column()
@@ -72,23 +72,9 @@ def create_db_and_tables() -> None:
 def _ensure_user_role_column() -> None:
     """Lightweight migration for TalentForge role-based access."""
     try:
-        if _db_url.startswith("sqlite"):
-            _ensure_sqlite_user_role_column()
-        else:
-            _ensure_postgres_user_role_column()
+        _ensure_postgres_user_role_column()
     except Exception as exc:
         logger.warning("User role column migration skipped: %s", exc)
-
-
-def _ensure_sqlite_user_role_column() -> None:
-    with Session(engine) as session:
-        existing = {row[1] for row in session.exec(text("PRAGMA table_info(users)")).all()}
-        if not existing:
-            return
-        if "role" not in existing:
-            session.exec(text("ALTER TABLE users ADD COLUMN role VARCHAR(20) DEFAULT 'candidate'"))
-        session.exec(text("UPDATE users SET role = 'candidate' WHERE role IS NULL OR role = ''"))
-        session.commit()
 
 
 def _ensure_postgres_user_role_column() -> None:
@@ -105,23 +91,9 @@ def _ensure_postgres_user_role_column() -> None:
 def _ensure_user_active_column() -> None:
     """Lightweight migration for user active status."""
     try:
-        if _db_url.startswith("sqlite"):
-            _ensure_sqlite_user_active_column()
-        else:
-            _ensure_postgres_user_active_column()
+        _ensure_postgres_user_active_column()
     except Exception as exc:
         logger.warning("User active column migration skipped: %s", exc)
-
-
-def _ensure_sqlite_user_active_column() -> None:
-    with Session(engine) as session:
-        existing = {row[1] for row in session.exec(text("PRAGMA table_info(users)")).all()}
-        if not existing:
-            return
-        if "is_active" not in existing:
-            session.exec(text("ALTER TABLE users ADD COLUMN is_active BOOLEAN DEFAULT 1"))
-        session.exec(text("UPDATE users SET is_active = 1 WHERE is_active IS NULL"))
-        session.commit()
 
 
 def _ensure_postgres_user_active_column() -> None:
@@ -138,9 +110,9 @@ def _ensure_postgres_user_active_column() -> None:
 def _ensure_application_ai_analysis_table() -> None:
     """Create Day 2 AI analysis table where supported."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
-        elif not _db_url.startswith("sqlite"):
+        else:
             _ensure_postgres_application_ai_analysis_table()
     except Exception as exc:
         logger.warning("Application AI analysis migration skipped: %s", exc)
@@ -176,34 +148,9 @@ def _ensure_postgres_application_ai_analysis_table() -> None:
 def _ensure_resume_lab_columns() -> None:
     """Lightweight migration for the interactive Resume Lab fields."""
     try:
-        if _db_url.startswith("sqlite"):
-            _ensure_sqlite_resume_lab_columns()
-        else:
-            _ensure_postgres_resume_lab_columns()
+        _ensure_postgres_resume_lab_columns()
     except Exception as exc:
         logger.warning("Resume Lab column migration skipped: %s", exc)
-
-
-def _ensure_sqlite_resume_lab_columns() -> None:
-    columns = {
-        "original_text": "TEXT",
-        "current_text": "TEXT",
-        "parsed_resume": "TEXT",
-        "last_analysis": "TEXT",
-        "applied_fixes": "TEXT DEFAULT '[]'",
-        "updated_at": "DATETIME",
-    }
-    with Session(engine) as session:
-        existing = {row[1] for row in session.exec(text("PRAGMA table_info(resumes)")).all()}
-        if not existing:
-            return
-        for name, definition in columns.items():
-            if name not in existing:
-                session.exec(text(f"ALTER TABLE resumes ADD COLUMN {name} {definition}"))
-        session.exec(text("UPDATE resumes SET original_text = raw_text WHERE original_text IS NULL"))
-        session.exec(text("UPDATE resumes SET current_text = raw_text WHERE current_text IS NULL"))
-        session.exec(text("UPDATE resumes SET applied_fixes = '[]' WHERE applied_fixes IS NULL OR applied_fixes = ''"))
-        session.commit()
 
 
 def _ensure_postgres_resume_lab_columns() -> None:
@@ -227,44 +174,9 @@ def _ensure_postgres_resume_lab_columns() -> None:
 def _ensure_interview_context_columns() -> None:
     """Lightweight migration for resume-aware interview sessions."""
     try:
-        if _db_url.startswith("sqlite"):
-            _ensure_sqlite_interview_context_columns()
-        else:
-            _ensure_postgres_interview_context_columns()
+        _ensure_postgres_interview_context_columns()
     except Exception as exc:
         logger.warning("Interview context column migration skipped: %s", exc)
-
-
-def _ensure_sqlite_interview_context_columns() -> None:
-    columns = {
-        "personalization_context": "TEXT DEFAULT '{}'",
-        "training_mode": "VARCHAR(40) DEFAULT 'adaptive'",
-        "interviewer_persona": "VARCHAR(40) DEFAULT 'balanced'",
-        "application_id": "INTEGER",
-        "violations_count": "INTEGER DEFAULT 0",
-        "violations": "TEXT DEFAULT '[]'",
-        "cancellation_reason": "TEXT",
-        "competency_scores": "TEXT",
-        "job_fit_report": "TEXT",
-        "communication_metrics": "TEXT",
-        "behavioral_report": "TEXT",
-        "hiring_risks": "TEXT",
-        "timeline_replay": "TEXT",
-        "benchmarking": "TEXT",
-    }
-    with Session(engine) as session:
-        existing = {row[1] for row in session.exec(text("PRAGMA table_info(interview_sessions)")).all()}
-        if not existing:
-            return
-        for name, definition in columns.items():
-            if name not in existing:
-                session.exec(text(f"ALTER TABLE interview_sessions ADD COLUMN {name} {definition}"))
-        session.exec(text("UPDATE interview_sessions SET personalization_context = '{}' WHERE personalization_context IS NULL OR personalization_context = ''"))
-        session.exec(text("UPDATE interview_sessions SET training_mode = 'adaptive' WHERE training_mode IS NULL OR training_mode = ''"))
-        session.exec(text("UPDATE interview_sessions SET interviewer_persona = 'balanced' WHERE interviewer_persona IS NULL OR interviewer_persona = ''"))
-        session.exec(text("UPDATE interview_sessions SET violations_count = 0 WHERE violations_count IS NULL"))
-        session.exec(text("UPDATE interview_sessions SET violations = '[]' WHERE violations IS NULL OR violations = ''"))
-        session.commit()
 
 
 def _ensure_postgres_interview_context_columns() -> None:
@@ -298,9 +210,9 @@ def _ensure_postgres_interview_context_columns() -> None:
 def _ensure_career_coach_memory_table() -> None:
     """Create long-term coach memory table where supported."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
-        elif not _db_url.startswith("sqlite"):
+        else:
             _ensure_postgres_career_coach_memory_table()
     except Exception as exc:
         logger.warning("Career coach memory migration skipped: %s", exc)
@@ -331,40 +243,9 @@ def _ensure_postgres_career_coach_memory_table() -> None:
 def _ensure_phase1_employee_columns() -> None:
     """Lightweight migration to add Phase 1 Employee fields."""
     try:
-        if _db_url.startswith("sqlite"):
-            _ensure_sqlite_phase1_employee_columns()
-        else:
-            _ensure_postgres_phase1_employee_columns()
+        _ensure_postgres_phase1_employee_columns()
     except Exception as exc:
         logger.warning("Phase 1 Employee columns migration skipped: %s", exc)
-
-
-def _ensure_sqlite_phase1_employee_columns() -> None:
-    columns = {
-        "full_name": "VARCHAR(200)",
-        "email": "VARCHAR(200)",
-        "phone": "VARCHAR(30)",
-        "address": "VARCHAR(500)",
-        "date_of_birth": "DATE",
-        "emergency_contact": "VARCHAR(200)",
-        "status": "VARCHAR(30) DEFAULT 'Active'",
-        "work_location": "VARCHAR(100)",
-        "manager_id": "INTEGER",
-        "department_id": "INTEGER",
-        "designation_id": "INTEGER",
-        "certifications": "VARCHAR(1000) DEFAULT ''",
-        "years_of_experience": "REAL",
-    }
-    with Session(engine) as session:
-        existing = {row[1] for row in session.exec(text("PRAGMA table_info(employees)")).all()}
-        if not existing:
-            return
-        for name, definition in columns.items():
-            if name not in existing:
-                session.exec(text(f"ALTER TABLE employees ADD COLUMN {name} {definition}"))
-        session.exec(text("UPDATE employees SET status = 'Active' WHERE status IS NULL OR status = ''"))
-        session.exec(text("UPDATE employees SET certifications = '' WHERE certifications IS NULL"))
-        session.commit()
 
 
 def _ensure_postgres_phase1_employee_columns() -> None:
@@ -393,26 +274,16 @@ def _ensure_postgres_phase1_employee_columns() -> None:
 
 def _ensure_candidate_credibility_table() -> None:
     try:
-        if _db_url.startswith("sqlite"):
-            with Session(engine) as session:
-                tables = {row[1] for row in session.exec(text("SELECT * FROM sqlite_master WHERE type='table'")).all()}
-                if "candidate_credibility_reports" in tables:
-                    existing = {row[1] for row in session.exec(text("PRAGMA table_info(candidate_credibility_reports)")).all()}
-                    for col in ("followup_topics", "resume_score", "interview_avg_score", "recommendation"):
-                        if col not in existing:
-                            session.exec(text(f"ALTER TABLE candidate_credibility_reports ADD COLUMN {col} TEXT"))
-                    session.commit()
-        else:
-            statements = [
-                "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS followup_topics TEXT DEFAULT '[]'",
-                "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS resume_score INTEGER DEFAULT 0",
-                "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS interview_avg_score DOUBLE PRECISION",
-                "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS recommendation VARCHAR(40) DEFAULT 'Insufficient Evidence'",
-            ]
-            with Session(engine) as session:
-                for stmt in statements:
-                    session.exec(text(stmt))
-                session.commit()
+        statements = [
+            "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS followup_topics TEXT DEFAULT '[]'",
+            "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS resume_score INTEGER DEFAULT 0",
+            "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS interview_avg_score DOUBLE PRECISION",
+            "ALTER TABLE candidate_credibility_reports ADD COLUMN IF NOT EXISTS recommendation VARCHAR(40) DEFAULT 'Insufficient Evidence'",
+        ]
+        with Session(engine) as session:
+            for stmt in statements:
+                session.exec(text(stmt))
+            session.commit()
     except Exception as exc:
         logger.warning("Candidate credibility table migration skipped: %s", exc)
 
@@ -420,7 +291,7 @@ def _ensure_candidate_credibility_table() -> None:
 def _ensure_interview_intelligence_report_table() -> None:
     """Create persisted HR-facing interview intelligence reports."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             statement = """
@@ -473,7 +344,7 @@ def _ensure_interview_integrity_indexes() -> None:
 def _ensure_phase2_talent_tables() -> None:
     """Create Phase 2A onboarding and training tables for managed PostgreSQL deployments."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             _ensure_postgres_phase2_talent_tables()
@@ -581,7 +452,7 @@ def _ensure_postgres_phase2_talent_tables() -> None:
 
 def _ensure_profile_completion_tables() -> None:
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             _ensure_postgres_profile_completion_tables()
@@ -689,16 +560,9 @@ def get_session():
 def _ensure_profile_prepopulated_column() -> None:
     """Lightweight migration to add pre_populated column to employee_profiles."""
     try:
-        if _db_url.startswith("sqlite"):
-            with Session(engine) as session:
-                existing = {row[1] for row in session.exec(text("PRAGMA table_info(employee_profiles)")).all()}
-                if existing and "pre_populated" not in existing:
-                    session.exec(text("ALTER TABLE employee_profiles ADD COLUMN pre_populated BOOLEAN DEFAULT 0"))
-                    session.commit()
-        else:
-            with Session(engine) as session:
-                session.exec(text("ALTER TABLE employee_profiles ADD COLUMN IF NOT EXISTS pre_populated BOOLEAN DEFAULT FALSE"))
-                session.commit()
+        with Session(engine) as session:
+            session.exec(text("ALTER TABLE employee_profiles ADD COLUMN IF NOT EXISTS pre_populated BOOLEAN DEFAULT FALSE"))
+            session.commit()
     except Exception as exc:
         logger.warning("Employee profile pre_populated column migration skipped: %s", exc)
 
@@ -706,49 +570,29 @@ def _ensure_profile_prepopulated_column() -> None:
 def _ensure_job_status_column() -> None:
     """Lightweight migration for job lifecycle status."""
     try:
-        if _db_url.startswith("sqlite"):
-            with Session(engine) as session:
-                existing = {row[1] for row in session.exec(text("PRAGMA table_info(job_postings)")).all()}
-                if not existing:
-                    return
-                if "status" not in existing:
-                    session.exec(text("ALTER TABLE job_postings ADD COLUMN status VARCHAR(20) DEFAULT 'OPEN'"))
-                session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
-                session.commit()
-        else:
-            with Session(engine) as session:
-                session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'OPEN'"))
-                session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
-                session.commit()
+        with Session(engine) as session:
+            session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'OPEN'"))
+            session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
+            session.commit()
     except Exception as exc:
         logger.warning("Job status column migration skipped: %s", exc)
 def _ensure_profile_documents_file_data_columns() -> None:
     try:
-        if _db_url.startswith("sqlite"):
-            with Session(engine) as session:
-                for table in ["candidate_documents", "employee_documents"]:
-                    existing = {row[1] for row in session.exec(text(f"PRAGMA table_info({table})")).all()}
-                    if "file_data" not in existing:
-                        session.exec(text(f"ALTER TABLE {table} ADD COLUMN file_data BLOB DEFAULT ''"))
-                    if "mime_type" not in existing:
-                        session.exec(text(f"ALTER TABLE {table} ADD COLUMN mime_type VARCHAR(100) DEFAULT 'application/pdf'"))
-                session.commit()
-        else:
-            statements = [
-                "ALTER TABLE candidate_documents ADD COLUMN IF NOT EXISTS file_data BYTEA DEFAULT ''",
-                "ALTER TABLE candidate_documents ADD COLUMN IF NOT EXISTS mime_type VARCHAR(100) DEFAULT 'application/pdf'",
-                "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_data BYTEA DEFAULT ''",
-                "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS mime_type VARCHAR(100) DEFAULT 'application/pdf'"
-            ]
-            with engine.begin() as conn:
-                for stmt in statements:
-                    conn.execute(text(stmt))
+        statements = [
+            "ALTER TABLE candidate_documents ADD COLUMN IF NOT EXISTS file_data BYTEA DEFAULT ''",
+            "ALTER TABLE candidate_documents ADD COLUMN IF NOT EXISTS mime_type VARCHAR(100) DEFAULT 'application/pdf'",
+            "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS file_data BYTEA DEFAULT ''",
+            "ALTER TABLE employee_documents ADD COLUMN IF NOT EXISTS mime_type VARCHAR(100) DEFAULT 'application/pdf'"
+        ]
+        with engine.begin() as conn:
+            for stmt in statements:
+                conn.execute(text(stmt))
     except Exception as exc:
         logger.warning(f"Could not verify profile documents file_data columns: {exc}")
 
 def _ensure_company_documents_table() -> None:
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             statement = """
@@ -771,45 +615,28 @@ def _ensure_company_documents_table() -> None:
 def _ensure_phase1_agentic_columns_and_tables() -> None:
     """Lightweight idempotent migration for Phase 1 Agentic & HITL columns."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
 
-        if _db_url.startswith("sqlite"):
-            with Session(engine) as session:
-                existing = {row[1] for row in session.exec(text("PRAGMA table_info(application_ai_analyses)")).all()}
-                if "confidence_score" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN confidence_score FLOAT DEFAULT NULL"))
-                if "validator_notes" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN validator_notes TEXT DEFAULT NULL"))
-                if "execution_plan" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN execution_plan TEXT DEFAULT NULL"))
-                if "hitl_status" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN hitl_status VARCHAR(30) DEFAULT 'pending'"))
-                if "hitl_reviewed_by" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN hitl_reviewed_by INTEGER DEFAULT NULL"))
-                if "hitl_reviewed_at" not in existing:
-                    session.exec(text("ALTER TABLE application_ai_analyses ADD COLUMN hitl_reviewed_at TIMESTAMP DEFAULT NULL"))
-                session.commit()
-        else:
-            statements = [
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS confidence_score FLOAT DEFAULT NULL",
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS validator_notes TEXT DEFAULT NULL",
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS execution_plan TEXT DEFAULT NULL",
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_status VARCHAR(30) DEFAULT 'pending'",
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_reviewed_by INTEGER DEFAULT NULL",
-                "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_reviewed_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NULL",
-            ]
-            with engine.begin() as conn:
-                for stmt in statements:
-                    conn.execute(text(stmt))
+        statements = [
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS confidence_score FLOAT DEFAULT NULL",
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS validator_notes TEXT DEFAULT NULL",
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS execution_plan TEXT DEFAULT NULL",
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_status VARCHAR(30) DEFAULT 'pending'",
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_reviewed_by INTEGER DEFAULT NULL",
+            "ALTER TABLE application_ai_analyses ADD COLUMN IF NOT EXISTS hitl_reviewed_at TIMESTAMP WITHOUT TIME ZONE DEFAULT NULL",
+        ]
+        with engine.begin() as conn:
+            for stmt in statements:
+                conn.execute(text(stmt))
     except Exception as exc:
         logger.warning(f"Could not verify phase 1 agentic columns: {exc}")
 
 
 def _ensure_human_evaluations_table() -> None:
-    """Ensure human_evaluations table exists across SQLite and Postgres."""
+    """Ensure human_evaluations table exists."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             statement = """
@@ -834,9 +661,9 @@ def _ensure_human_evaluations_table() -> None:
 
 
 def _ensure_llmops_traces_table() -> None:
-    """Ensure llmops_traces table exists across SQLite and Postgres."""
+    """Ensure llmops_traces table exists."""
     try:
-        if _db_url.startswith("sqlite") or settings.AUTO_CREATE_DB_SCHEMA:
+        if settings.AUTO_CREATE_DB_SCHEMA:
             SQLModel.metadata.create_all(engine)
         else:
             statement = """
@@ -862,8 +689,6 @@ def _ensure_llmops_traces_table() -> None:
 
 def _ensure_pgvector_rag_table() -> None:
     """Ensure pgvector extension and rag_chunks table exist on PostgreSQL."""
-    if not _db_url.startswith("postgresql"):
-        return
     try:
         statements = [
             "CREATE EXTENSION IF NOT EXISTS vector",

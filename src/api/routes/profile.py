@@ -1,13 +1,14 @@
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
+from src.shared.pagination import paginate_sequence
 from src.models import (
     CandidateDocument,
     CandidateProfile,
@@ -345,7 +346,14 @@ def download_document(kind: str, document_id: int, session: Session = Depends(ge
 
 
 @router.get("/documents/review")
-def list_review_documents(session: Session = Depends(get_session), current_user: User = Depends(require_roles("hr"))):
+def list_review_documents(
+    status: str | None = None,
+    search: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("hr")),
+):
     employee_docs = session.exec(select(EmployeeDocument).order_by(EmployeeDocument.uploaded_at.desc())).all()
     candidate_docs = session.exec(select(CandidateDocument).order_by(CandidateDocument.uploaded_at.desc())).all()
     users = {user.id: user for user in session.exec(select(User)).all()}
@@ -357,7 +365,20 @@ def list_review_documents(session: Session = Depends(get_session), current_user:
             item["username"] = users.get(doc.user_id).username if doc.user_id in users else ""
             item["reviewer_username"] = users.get(doc.reviewed_by).username if doc.reviewed_by in users else ""
             payload.append(item)
-    return sorted(payload, key=lambda item: item["uploaded_at"] or "", reverse=True)
+    payload = sorted(payload, key=lambda item: item["uploaded_at"] or "", reverse=True)
+    if status and status.lower() != "all":
+        payload = [item for item in payload if str(item.get("verification_status", "")).lower() == status.lower()]
+    if search and search.strip():
+        q = search.strip().lower()
+        payload = [
+            item for item in payload
+            if q in str(item.get("username", "")).lower()
+            or q in str(item.get("document_type", "")).lower()
+            or q in str(item.get("filename", "")).lower()
+        ]
+    if page is not None:
+        return paginate_sequence(payload, page, page_size)
+    return payload
 
 
 @router.put("/documents/{kind}/{document_id}/decision")

@@ -1,11 +1,12 @@
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
+from src.shared.pagination import paginate_sequence
 from src.models import (
     Employee,
     EmployeeLifecycleEvent,
@@ -275,10 +276,20 @@ def my_assignments(
 
 @router.get("/assignments")
 def list_assignments(
+    status: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
-    current_user: User = Depends(require_roles("hr", "manager")),
+    current_user: User = Depends(get_current_user),
 ):
-    return [_assignment_payload(session, assignment) for assignment in _visible_assignments(session, current_user)]
+    if current_user.role not in {"hr", "manager", "admin"}:
+        raise HTTPException(status_code=403, detail="Insufficient permissions")
+    rows = [_assignment_payload(session, assignment) for assignment in _visible_assignments(session, current_user)]
+    if status and status.lower() != "all":
+        rows = [r for r in rows if str(r.get("status", "")).lower() == status.lower()]
+    if page is not None:
+        return paginate_sequence(rows, page, page_size)
+    return rows
 
 
 @router.put("/assignments/{assignment_id}/progress")

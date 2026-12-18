@@ -1,7 +1,6 @@
 import os
 import uuid
 
-os.environ["DATABASE_URL"] = f"sqlite:///data/test_{uuid.uuid4().hex[:8]}.db"
 os.environ["AUTO_CREATE_DB_SCHEMA"] = "true"
 os.environ["SECRET_KEY"] = "test-secret-key-for-talentforge"
 

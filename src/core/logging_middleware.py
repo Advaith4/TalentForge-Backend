@@ -57,7 +57,7 @@ def log_agent_execution(
 ) -> dict[str, Any]:
     """
     Standardized logger for Agent and Tool executions.
-    Persists structured audit entries to the database (Supabase/SQLite) and emits to logger.
+    Persists structured audit entries to the PostgreSQL database and emits to logger.
     """
     entry = {
         "timestamp": datetime.now(timezone.utc).isoformat(),

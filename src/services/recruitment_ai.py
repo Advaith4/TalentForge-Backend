@@ -113,7 +113,7 @@ def analyze_application(session: Session, application_id: int, force: bool = Fal
     # 3. Parallel Feature Extraction (Subtasks A, B, C)
     parallel_features = extract_features_parallel(resume_text, temp_job, request_id=f"app-{application_id}")
 
-    # Release the SQLite lock by committing the read transaction
+    # End the read transaction before the long AI calls
     session.commit()
 
     # 2. Run CrewAI analysis (no database transaction active during network I/O)

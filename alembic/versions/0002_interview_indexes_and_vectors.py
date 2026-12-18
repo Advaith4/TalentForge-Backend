@@ -24,7 +24,6 @@ def upgrade() -> None:
         ["application_id"],
         unique=True,
         postgresql_where=application_present,
-        sqlite_where=application_present,
     )
     op.create_index(
         "idx_interview_sessions_user_status_created",

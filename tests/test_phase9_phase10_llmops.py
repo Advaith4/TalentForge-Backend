@@ -5,13 +5,8 @@ Phase 9 & 10 Verification: Observability, Error Taxonomy (E101-E106), and LLMOps
 import json
 import os
 import tempfile
-import uuid
 from pathlib import Path
 import pytest
-
-# Ensure isolated SQLite database before importing src.main
-test_db_file = f"data/test_llmops_{uuid.uuid4().hex[:8]}.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{test_db_file}"
 
 from fastapi.testclient import TestClient
 from sqlmodel import Session, SQLModel, create_engine
@@ -33,11 +28,6 @@ from src.models import HumanEvaluation, User
 def setup_db():
     create_db_and_tables()
     yield
-    if os.path.exists(test_db_file):
-        try:
-            os.remove(test_db_file)
-        except OSError:
-            pass
 
 
 @pytest.fixture

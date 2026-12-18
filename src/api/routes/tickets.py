@@ -1,11 +1,12 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
 from src.models import Employee, EmployeeTicket, HRNotification, User
+from src.shared.pagination import build_paginated_response, paginate_query
 from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
@@ -110,18 +111,21 @@ def create_ticket(
 
 @router.get("")
 def list_tickets(
+    status: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user)
 ):
-    if current_user.role in ["hr", "manager", "admin"]:
-        tickets = session.exec(select(EmployeeTicket).order_by(EmployeeTicket.created_at.desc())).all()
-    else:
-        tickets = session.exec(
-            select(EmployeeTicket)
-            .where(EmployeeTicket.user_id == current_user.id)
-            .order_by(EmployeeTicket.created_at.desc())
-        ).all()
-        
+    stmt = select(EmployeeTicket).order_by(EmployeeTicket.created_at.desc(), EmployeeTicket.id.desc())
+    if current_user.role not in ["hr", "manager", "admin"]:
+        stmt = stmt.where(EmployeeTicket.user_id == current_user.id)
+    if status and status.lower() != "all":
+        stmt = stmt.where(EmployeeTicket.status == status)
+    if page is not None:
+        tickets, total = paginate_query(session, stmt, page, page_size)
+        return build_paginated_response([_ticket_payload(t, session) for t in tickets], total, page, page_size)
+    tickets = session.exec(stmt).all()
     return [_ticket_payload(t, session) for t in tickets]
 
 @router.get("/resolvers")

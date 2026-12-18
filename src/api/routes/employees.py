@@ -3,13 +3,14 @@ import logging
 from datetime import date
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
 from src.api.routes.employee_time import router as time_router
 from src.database.connection import get_session
+from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
 from src.models import (
     AttendanceRecord,
     Department,
@@ -57,17 +58,32 @@ class HRAssistantReq(BaseModel):
 
 @router.get("")
 def list_employees(
+    search: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr")),
 ):
-    employees = session.exec(select(Employee).order_by(Employee.id.desc())).all()
+    stmt = select(Employee).order_by(Employee.id.desc())
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(
+            Employee.employee_code.ilike(q)
+            | Employee.department.ilike(q)
+            | Employee.designation.ilike(q)
+        )
+    if page is not None:
+        employees, total = paginate_query(session, stmt, page, page_size)
+    else:
+        employees = session.exec(stmt).all()
+        total = len(employees)
     # Batch-fetch all users in one query to avoid N+1
     user_ids = list({e.user_id for e in employees if e.user_id})
     users_by_id: dict[int, User] = {}
     if user_ids:
         for u in session.exec(select(User).where(User.id.in_(user_ids))).all():
             users_by_id[u.id] = u
-    return [
+    items = [
         {
             "id": e.id,
             "user_id": e.user_id,
@@ -81,6 +97,9 @@ def list_employees(
         }
         for e in employees
     ]
+    if page is not None:
+        return build_paginated_response(items, total, page, page_size)
+    return items
 
 
 @router.get("/me")
@@ -339,6 +358,8 @@ def get_employee_directory(
     department: str | None = None,
     status: str | None = None,
     sort: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager"))
 ):
@@ -406,7 +427,9 @@ def get_employee_directory(
         payload.sort(key=lambda x: x["department"] or "")
     elif sort == "designation":
         payload.sort(key=lambda x: x["designation"] or "")
-        
+
+    if page is not None:
+        return paginate_sequence(payload, page, page_size)
     return payload
 
 

@@ -71,7 +71,7 @@ A candidate uploads a resume, receives grounded feedback via **Resume Lab**, pra
 2. **Asynchronous Non-Blocking Execution**:
    - Heavy AI workloads (CrewAI multi-agent runs, live audio transcription, resume claim verification) execute via FastAPI `BackgroundTasks`, keeping API response latencies below $1000\text{ms}$.
 3. **Stateless Relational File Storage**:
-   - Compliance documents and candidate attachments are persisted directly in SQL (`BYTEA` on PostgreSQL, `BLOB` on SQLite). Company policies and knowledge articles reside in relational tables and are indexed into ChromaDB statelessly via `IngestionService.ingest_text()`.
+   - Compliance documents and candidate attachments are persisted directly in SQL (`BYTEA` columns in PostgreSQL). Company policies and knowledge articles reside in relational tables and are indexed into ChromaDB statelessly via `IngestionService.ingest_text()`.
 4. **Autonomous Agent Reflection Loop**:
    - Every AI evaluation is verified by a **Validator Agent**. If output confidence is below $0.75$, a self-correction retry loop is triggered before persisting structured results.
 5. **Human-in-the-Loop (HITL) Safety Gate**:
@@ -137,7 +137,7 @@ flowchart TD
 
     subgraph S7 ["7. Persistence & Observability Tier"]
         direction LR
-        DB_SQL[("<b>SQLModel Relational DB</b><br/>PostgreSQL / SQLite<br/>30+ Tables • Binary Docs")]
+        DB_SQL[("<b>SQLModel Relational DB</b><br/>PostgreSQL (Supabase)<br/>30+ Tables • Binary Docs")]
         DB_VEC[("<b>ChromaDB Vector Store</b><br/>5 Isolated Collections<br/>data/chroma/")]
         OBS["<b>LLMOps & Audit Logs</b><br/>evidence/logs/audit_trace.jsonl<br/>Latency • Token Cost • Error Taxonomy"]
     end
@@ -335,7 +335,7 @@ $$\text{Hiring Score} = 0.35 \times \text{Resume Fit} + 0.40 \times \text{Interv
 
 ## Stateless Database & Relational Storage
 
-TalentForge uses **SQLModel** (built on SQLAlchemy and Pydantic) to support local development with **SQLite** and zero-config deployment to **PostgreSQL (Supabase)**.
+TalentForge uses **SQLModel** (built on SQLAlchemy and Pydantic) on **PostgreSQL (Supabase)**. Tests run against a throwaway PostgreSQL container.
 
 ### Relational Schema (30+ SQLModel Tables)
 
@@ -448,7 +448,7 @@ copy .env.example .env          # Windows
 
 ```ini
 # Core Configuration
-DATABASE_URL=sqlite:///./data/app.db
+DATABASE_URL=postgresql://user:password@host:5432/talentforge
 SECRET_KEY=generate-a-secure-random-32-character-secret-key
 DEBUG=false
 
@@ -516,8 +516,8 @@ uvicorn src.main:app --host 127.0.0.1 --port 8000
 docker build -t talentforge-ai .
 docker run --env-file .env -p 8000:8000 talentforge-ai
 
-# Or spin up local PostgreSQL service with Docker Compose
-docker compose up postgres -d
+# Or, from the HRMS root folder, use the root compose file
+docker compose up -d --build
 ```
 
 ---
@@ -561,7 +561,7 @@ python -m scripts.evaluate_security_and_privacy # PII masking and prompt injecti
 ```text
 HRMS/
 ├── agents/                         # CrewAI agent definitions (Recruitment, Skill Matcher, Coach)
-├── data/                           # Local runtime storage (SQLite DB, ChromaDB vector store)
+├── data/                           # Local runtime storage (uploads, optional ChromaDB vector store)
 ├── evidence/                       # 4-Pillar Empirical Evidence & Evaluation Deliverables
 │   ├── evaluation/                 # Confusion matrix, classification metrics, human review logs
 │   ├── logs/                       # Request audit traces (audit_trace.jsonl)
@@ -609,7 +609,6 @@ HRMS/
 ├── tasks/                          # CrewAI task definitions
 ├── tests/                          # Automated backend test suite (119+ test cases)
 ├── Dockerfile                      # Production containerization
-├── docker-compose.yml              # Local containerized infrastructure
 ├── render.yaml                     # Cloud deployment configuration
 ├── MODULE10_MASTER_PLAN.md         # Master engineering & audit specification
 ├── PROJECT_ARCHITECTURE.md         # In-depth architectural specification

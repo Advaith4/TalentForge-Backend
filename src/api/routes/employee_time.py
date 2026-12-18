@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlmodel import Session
 
 from src.api.dependencies import require_roles
@@ -6,6 +6,7 @@ from src.database.connection import get_session
 from src.models import User
 from src.services.workforce import commands, queries
 from src.services.workforce.schemas import LeaveCreateReq, LeaveDecisionReq
+from src.shared.pagination import paginate_sequence
 
 router = APIRouter()
 
@@ -53,10 +54,18 @@ def my_leave_requests(
 
 @router.get("/leave")
 def list_leave_requests(
+    status: str | None = None,
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager")),
 ):
-    return queries.list_leave_requests(session)
+    rows = queries.list_leave_requests(session)
+    if status and status.lower() != "all":
+        rows = [r for r in rows if str(r.get("status", "")).lower() == status.lower()]
+    if page is not None:
+        return paginate_sequence(rows, page, page_size)
+    return rows
 
 
 @router.post("/leave/{leave_id}/decision")
