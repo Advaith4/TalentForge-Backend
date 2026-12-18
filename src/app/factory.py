@@ -27,6 +27,7 @@ from src.api.routes import (
     resume,
     salary,
     system,
+    tafo,
     tickets,
     training,
 )
@@ -85,6 +86,7 @@ def create_app() -> FastAPI:
         training,
         profile,
         rag,
+        tafo,
         admin,
     ):
         application.include_router(module.router)

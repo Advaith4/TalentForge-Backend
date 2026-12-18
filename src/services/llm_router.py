@@ -12,6 +12,11 @@ logger = logging.getLogger(__name__)
 litellm.drop_params = True
 _original_completion = litellm.completion
 
+# Real keys from each provider start with these. A key with another prefix (an xAI key in a Groq slot, say) is
+# skipped with a warning instead of failing every request it is tried on.
+KEY_PREFIXES = {"groq": "gsk_", "nvidia_nim": "nvapi-"}
+
+
 class APIKeyManager:
     """Manages API key pools per provider, tracking health and rate limits."""
     def __init__(self):
@@ -26,9 +31,14 @@ class APIKeyManager:
         """Backward-compatible accessor for active/Groq key pool."""
         return self.keys_by_provider.get(get_active_provider(), []) or self.keys_by_provider["groq"]
 
-    def _register_key(self, provider: str, value: str):
+    def _register_key(self, provider: str, value: str, name: str = ""):
         val = value.strip()
         if not val:
+            return
+        prefix = KEY_PREFIXES.get(provider)
+        if prefix and not val.startswith(prefix):
+            logger.warning("Ignoring %s: it does not look like a %s key (expected it to start with %s).",
+                           name or provider, provider, prefix)
             return
         pool = self.keys_by_provider.setdefault(provider, [])
         if val not in pool:
@@ -39,9 +49,9 @@ class APIKeyManager:
     def _load_keys(self):
         for k, v in os.environ.items():
             if k.startswith("GROQ_API_KEY"):
-                self._register_key("groq", v)
+                self._register_key("groq", v, k)
             elif k.startswith("NVIDIA_NIM_API_KEY"):
-                self._register_key("nvidia_nim", v)
+                self._register_key("nvidia_nim", v, k)
 
         if not self.keys_by_provider["nvidia_nim"] and not self.keys_by_provider["groq"]:
             logger.warning("No NVIDIA_NIM_API_KEY or GROQ_API_KEY found in environment.")
@@ -141,6 +151,9 @@ def _routed_completion(*args, **kwargs):
             if "rate limit" in err_str or "429" in err_str or "decommission" in err_str:
                 logger.warning(f"Rate limit or 429 hit on key ...{key[-4:] if key else 'None'}. Marking unhealthy.")
                 key_manager.mark_unhealthy(key, cooldown_seconds=60.0)
+            elif key and ("401" in err_str or "invalid api key" in err_str or "authentication" in err_str):
+                logger.warning(f"Key ...{key[-4:]} was rejected by {provider}. Trying the next one.")
+                key_manager.mark_unhealthy(key, cooldown_seconds=3600.0)
             else:
                 raise e
 
