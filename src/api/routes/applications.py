@@ -29,6 +29,7 @@ from src.models import (
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
 from src.services.recruitment.hire import hire_candidate
 from src.services.recruitment.pipeline import REJECTED, SHORTLISTED, HIRED, move_stage, record_application
+from src.services.recruitment.queries import stage_history
 from src.services.recruitment.schemas import HireApplicationReq, StageChangeReq
 from src.services.recruitment_ai import (
     analysis_payload,
@@ -183,6 +184,16 @@ def change_application_stage(
         "version": application.version,
         "stage_changed_at": application.stage_changed_at.isoformat() if application.stage_changed_at else None,
     }
+
+
+@router.get("/{application_id}/stage-history")
+def get_stage_history(
+    application_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("hr", "manager")),
+):
+    """Stage changes, newest first. Includes internal rejection reasons, so it is staff only."""
+    return stage_history(session, application_id)
 
 
 @router.post("/{application_id}/hire", status_code=201)
