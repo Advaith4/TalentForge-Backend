@@ -12,6 +12,8 @@ from typing import Any
 
 from sqlmodel import Session, select
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
+from src.ai.output import parse_json_object
 from src.models import (
     CandidateApplication,
     CandidateCredibilityReport,
@@ -47,17 +49,23 @@ def analyze_credibility(
     messages = _safe_load_json(interview_session.messages, [])
     avg_score = interview_session.avg_score
 
-    resume = session_db.exec(
-        select(Resume).where(Resume.user_id == interview_session.user_id)
-    ).first()
-    resume_text = resume.raw_text if resume else ""
-
-    application = session_db.exec(
-        select(CandidateApplication).where(
-            CandidateApplication.candidate_user_id == interview_session.user_id
-        )
-    ).first()
+    # Check the interview against the application it was for; a candidate may have applied to several jobs.
+    application = session_db.get(CandidateApplication, interview_session.application_id) \
+        if interview_session.application_id else None
+    if application is None:
+        application = session_db.exec(
+            select(CandidateApplication)
+            .where(CandidateApplication.candidate_user_id == interview_session.user_id)
+            .order_by(CandidateApplication.id.desc())
+        ).first()
     job = session_db.get(JobPosting, application.job_id) if application else None
+
+    resume_text = (application.resume_text or "") if application else ""
+    if not resume_text:
+        resume = session_db.exec(
+            select(Resume).where(Resume.user_id == interview_session.user_id).order_by(Resume.id.desc())
+        ).first()
+        resume_text = resume.raw_text if resume else ""
 
     resume_score = _estimate_resume_score(resume_text, messages, job)
 
@@ -108,6 +116,8 @@ def _run_ai_credibility(
     from crewai import Crew
     from crewai import Task as CrewTask
 
+    from src.services.llm_router import get_llm
+
     claims = _extract_claims(resume_text)
     qa_pairs = _extract_qa_pairs(messages)
     scores_summary = _summarize_scores(qa_pairs)
@@ -121,15 +131,16 @@ Description: {job.description[:500]}
 """
 
     prompt = f"""You are a hiring intelligence analyst. Compare the candidate's resume claims against their interview responses.
+{PROMPT_RULES}
 
 JOB CONTEXT:
-{job_context}
+{as_data(job_context, 'job')}
 
 RESUME CLAIMS (skills claimed):
-{json.dumps(claims, indent=2)}
+{as_data(redact(json.dumps(claims, indent=2)), 'resume')}
 
 INTERVIEW QUESTIONS AND ANSWERS WITH SCORES:
-{json.dumps(qa_pairs, indent=2)}
+{as_data(redact(json.dumps(qa_pairs, indent=2)), 'transcript')}
 
 SCORES SUMMARY:
 {json.dumps(scores_summary, indent=2)}
@@ -153,6 +164,7 @@ Return ONLY valid JSON with this exact structure:
         role="Credibility Analyst",
         goal="Compare resume claims against interview evidence objectively",
         backstory="Expert hiring analyst who evaluates whether candidates demonstrated their claimed skills during interviews.",
+        llm=get_llm(temperature=0.1),
         verbose=False,
         allow_delegation=False,
     )
@@ -164,7 +176,7 @@ Return ONLY valid JSON with this exact structure:
     crew = Crew(agents=[agent], tasks=[task], verbose=False)
     result = crew.kickoff()
     raw = getattr(result, "raw", str(result)).strip()
-    parsed = _extract_json(raw)
+    parsed = parse_json_object(raw, "credibility")
     if not parsed:
         raise ValueError("AI returned non-JSON output")
     return parsed
@@ -270,17 +282,21 @@ def _normalize_credibility(
     if not isinstance(payload, dict):
         raise ValueError("Payload was not an object")
 
-    fallback = _fallback_credibility(resume_text, messages, avg_score, resume_score)
-
-    score = _clamp_int(payload.get("credibility_score"), fallback["credibility_score"])
+    try:
+        score = int(round(float(payload["credibility_score"])))
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ValueError("AI result had no usable credibility_score") from exc
+    if not 0 <= score <= 100:
+        raise ValueError("AI credibility_score was out of range")
     recommendation = _recommendation_for_score(score)
 
+    # Empty AI lists stay empty: rule-based claims are never mixed into a result labelled "ai".
     return {
         "credibility_score": score,
-        "supported_claims": _claim_list(payload.get("supported_claims")) or fallback["supported_claims"],
-        "weak_claims": _claim_list(payload.get("weak_claims")) or fallback["weak_claims"],
-        "missing_evidence": _claim_list(payload.get("missing_evidence")) or fallback["missing_evidence"],
-        "followup_topics": _string_list(payload.get("followup_topics")) or fallback["followup_topics"],
+        "supported_claims": _claim_list(payload.get("supported_claims")),
+        "weak_claims": _claim_list(payload.get("weak_claims")),
+        "missing_evidence": _claim_list(payload.get("missing_evidence")),
+        "followup_topics": _string_list(payload.get("followup_topics")),
         "resume_score": max(0, min(100, resume_score)),
         "interview_avg_score": avg_score,
         "recommendation": recommendation,
@@ -404,22 +420,6 @@ def _recommendation_for_score(score: int) -> str:
     if score >= 40:
         return "Weakly Supported"
     return "Insufficient Evidence"
-
-
-def _extract_json(raw: str) -> dict[str, Any] | None:
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except json.JSONDecodeError:
-        pass
-    match = re.search(r"\{.*\}", raw, re.DOTALL)
-    if not match:
-        return None
-    try:
-        return json.loads(match.group())
-    except json.JSONDecodeError:
-        return None
 
 
 def _claim_list(value: Any) -> list[dict[str, Any]]:

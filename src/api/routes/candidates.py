@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
+from src.services.recruitment import scope
 from src.database.connection import get_session
 from src.models import CandidateApplication, User
 from src.services.recruitment_ai import application_payload
@@ -25,18 +26,21 @@ def list_candidates(
         .where(User.role == "candidate")
         .order_by(User.created_at.desc(), User.id.desc())
     )
+    visible = scope.visible_candidate_ids(session, current_user)
+    if visible is not None:
+        stmt = stmt.where(User.id.in_(visible or [-1]))
     if search and search.strip():
         stmt = stmt.where(User.username.ilike(f"%{search.strip()}%"))
     if page is not None:
         candidates, total = paginate_query(session, stmt, page, page_size)
         return build_paginated_response(
-            [_candidate_payload(session, candidate) for candidate in candidates],
+            [_candidate_payload(session, candidate, viewer=current_user) for candidate in candidates],
             total,
             page,
             page_size,
         )
     candidates = session.exec(stmt).all()
-    return [_candidate_payload(session, candidate) for candidate in candidates]
+    return [_candidate_payload(session, candidate, viewer=current_user) for candidate in candidates]
 
 
 @router.get("/{candidate_id}")
@@ -48,15 +52,21 @@ def get_candidate(
     candidate = session.get(User, candidate_id)
     if not candidate or candidate.role != "candidate":
         raise HTTPException(status_code=404, detail="Candidate not found")
-    return _candidate_payload(session, candidate, include_applications=True)
+    scope.require_candidate(session, current_user, candidate_id)
+    return _candidate_payload(session, candidate, include_applications=True, viewer=current_user)
 
 
-def _candidate_payload(session: Session, candidate: User, include_applications: bool = False) -> dict[str, Any]:
-    applications = session.exec(
+def _candidate_payload(session: Session, candidate: User, include_applications: bool = False,
+                       viewer: User | None = None) -> dict[str, Any]:
+    stmt = (
         select(CandidateApplication)
         .where(CandidateApplication.candidate_user_id == candidate.id)
         .order_by(CandidateApplication.application_date.desc())
-    ).all()
+    )
+    job_ids = scope.visible_job_ids(session, viewer) if viewer else None
+    if job_ids is not None:  # a manager sees only applications to their department's jobs
+        stmt = stmt.where(CandidateApplication.job_id.in_(job_ids or [-1]))
+    applications = session.exec(stmt).all()
     payload = {
         "id": candidate.id,
         "username": candidate.username,

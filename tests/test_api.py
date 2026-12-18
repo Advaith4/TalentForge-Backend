@@ -166,7 +166,7 @@ def test_candidate_application_flow_and_rbac(monkeypatch):
     created = client.post(
         "/api/jobs",
         headers=hr_headers,
-        json={"title": "API Engineer", "description": "Own Day 1 APIs."},
+        json={"title": "API Engineer", "description": "Own Day 1 APIs.", "department": "Engineering"},
     )
     job_id = created.json()["id"]
 
@@ -237,6 +237,7 @@ def test_application_ai_analysis_and_ranking(monkeypatch):
             "title": "Backend Developer",
             "description": "Build recruitment intelligence APIs.",
             "required_skills": "Python, FastAPI, SQL, Docker",
+            "department": "Engineering",
         },
     )
     job_id = created.json()["id"]
@@ -391,14 +392,6 @@ def test_day3_candidate_hire_to_employee_portal_flow(monkeypatch):
     assert skill_gap.status_code == 200
     assert "Kubernetes".lower() in [item.lower() for item in skill_gap.json()["analysis"]["missing_skills"]]
 
-    assistant = client.post(
-        "/api/employees/assistant",
-        headers=employee_headers,
-        json={"question": "How do I apply for leave?"},
-    )
-    assert assistant.status_code == 200
-    assert "leave" in assistant.json()["answer"].lower()
-
 
 def test_candidates_and_managers_cannot_use_employee_self_service():
     candidate_token = _register(f"candidate_{uuid.uuid4().hex[:8]}", "candidate")
@@ -539,7 +532,7 @@ def test_resume_aware_interview_uses_latest_application_resume(monkeypatch):
     created = client.post(
         "/api/jobs",
         headers=hr_headers,
-        json={"title": "Backend Engineer", "description": "Build HRMS APIs."},
+        json={"title": "Backend Engineer", "description": "Build HRMS APIs.", "department": "Engineering"},
     )
     assert created.status_code == 201, created.text
 

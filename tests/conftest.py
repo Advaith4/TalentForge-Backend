@@ -8,6 +8,10 @@ from sqlalchemy.engine import make_url
 os.environ["AUTH_THROTTLE_ENABLED"] = "false"
 os.environ["SECRET_KEY"] = "test-secret-key-for-talentforge"
 os.environ["PGSSLMODE"] = "disable"
+# The test network has no AI providers: guard checks use their built-in rules only.
+os.environ.setdefault("GUARD_INJECTION_MODELS", "")
+os.environ.setdefault("GUARD_ANSWER_MODELS", "")
+os.environ.setdefault("GUARD_DEEP_INJECTION_MODELS", "")
 pg_test_url = os.getenv("TEST_DATABASE_URL") or os.getenv("POSTGRES_TEST_URL")
 if not pg_test_url:
     raise pytest.UsageError(
@@ -57,3 +61,25 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("integration"):
             item.add_marker(skip_db)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def engineering_department(request):
+    """Jobs need a department; tests that post jobs name this one."""
+    if not getattr(request.config, "_pg_available", False):
+        return None
+    os.environ.setdefault("AUTO_CREATE_DB_SCHEMA", "true")
+    from sqlmodel import Session, select
+
+    from src.database.connection import create_db_and_tables, engine
+    from src.models import Department
+
+    create_db_and_tables()
+    with Session(engine) as session:
+        dept = session.exec(select(Department).where(Department.name == "Engineering")).first()
+        if dept is None:
+            dept = Department(name="Engineering")
+            session.add(dept)
+            session.commit()
+            session.refresh(dept)
+        return dept.id

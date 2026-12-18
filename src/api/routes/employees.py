@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from src.api.dependencies import get_current_user, require_roles
+from src.api.dependencies import ai_rate_limit, get_current_user, require_roles
 from src.api.routes.employee_time import router as time_router
 from src.database.connection import get_session
 from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
@@ -25,9 +25,8 @@ from src.models import (
     TrainingAssignment,
     User,
 )
-from src.services.employee_ai import analyze_skill_gap, answer_hr_question
-from src.services.rag.access_control import RAGAccessControl
-from src.services.rag.chat_service import RAGChatService
+from src.services.employee_ai import analyze_skill_gap
+from src.services.workforce import departments as dept_service
 from src.services.workforce.projections import (
     _attendance_payload,
     _get_employee_for_user,
@@ -40,20 +39,8 @@ router = APIRouter(prefix="/api/employees", tags=["employees"])
 logger = logging.getLogger(__name__)
 
 
-def get_rag_chat_service() -> RAGChatService:
-    return RAGChatService()
-
-
-def get_rag_access_control() -> RAGAccessControl:
-    return RAGAccessControl()
-
-
 class SkillGapReq(BaseModel):
     role_expectations: str = Field(default="", max_length=2000)
-
-
-class HRAssistantReq(BaseModel):
-    question: str = Field(min_length=1, max_length=1000)
 
 
 @router.get("")
@@ -309,7 +296,7 @@ def my_skill_gap(
     return {"success": True, "has_analysis": True, "analysis": _skill_gap_payload(analysis)}
 
 
-@router.post("/skill-gap/me/analyze")
+@router.post("/skill-gap/me/analyze", dependencies=[Depends(ai_rate_limit("analysis"))])
 def analyze_my_skill_gap(
     req: SkillGapReq,
     session: Session = Depends(get_session),
@@ -335,21 +322,6 @@ def analyze_my_skill_gap(
     session.commit()
     session.refresh(record)
     return {"success": True, "analysis": _skill_gap_payload(record)}
-
-
-@router.post("/assistant")
-def hr_assistant(
-    req: HRAssistantReq,
-    current_user: User = Depends(require_roles("employee")),
-    service: RAGChatService = Depends(get_rag_chat_service),
-    access_control: RAGAccessControl = Depends(get_rag_access_control),
-):
-    try:
-        plan = access_control.build_plan(current_user, ["company_policies", "employee_knowledge"])
-        return service.answer(req.question, plan.collections, filters=plan.filters, user=current_user)
-    except Exception:
-        logger.exception("Employee RAG assistant failed; falling back to static HR policy answer")
-        return answer_hr_question(req.question)
 
 
 @router.get("/directory")
@@ -514,20 +486,21 @@ def _load_json(value: str | None) -> list[str]:
 # Phase 1 HR Operations Foundation Endpoints
 
 class EmployeeProfileUpdate(BaseModel):
-    full_name: str | None = None
-    email: str | None = None
-    phone: str | None = None
-    address: str | None = None
+    # Limits match the employees columns, so a long value is a 422 instead of a database error.
+    full_name: str | None = Field(default=None, max_length=200)
+    email: str | None = Field(default=None, max_length=200)
+    phone: str | None = Field(default=None, max_length=30)
+    address: str | None = Field(default=None, max_length=500)
     date_of_birth: date | None = None
-    emergency_contact: str | None = None
-    status: str | None = None
-    work_location: str | None = None
+    emergency_contact: str | None = Field(default=None, max_length=200)
+    status: str | None = Field(default=None, max_length=30)
+    work_location: str | None = Field(default=None, max_length=100)
     manager_id: int | None = None
     department_id: int | None = None
     designation_id: int | None = None
-    certifications: str | None = None
-    years_of_experience: float | None = None
-    skills: str | None = None
+    certifications: str | None = Field(default=None, max_length=1000)
+    years_of_experience: float | None = Field(default=None, ge=0, le=50)
+    skills: str | None = Field(default=None, max_length=5000)
 
 
 def _notify_hr_static(session: Session, title: str, message: str, event_type: str, related_id: int | None = None):
@@ -638,9 +611,8 @@ def update_employee_profile(
     
     for k, v in data.items():
         if k == "department_id":
-            dept = session.get(Department, v)
-            if dept:
-                emp.department = dept.name
+            dept_service.assign(emp, dept_service.resolve(session, department_id=v))
+            continue
         elif k == "designation_id":
             desig = session.get(Designation, v)
             if desig:

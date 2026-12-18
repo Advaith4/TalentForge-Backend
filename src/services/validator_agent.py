@@ -1,9 +1,11 @@
 """
 src/services/validator_agent.py
-Validator / Reflection Agent for Output Verification and Confidence Scoring.
+Rule-based checks on an AI screening result: is it consistent, and are its claimed strengths in the resume?
+Not an LLM. Its confidence score decides whether a result can be fast-tracked or goes to HR review.
 """
 import logging
 import re
+import time
 from typing import Any
 from pydantic import BaseModel, Field
 
@@ -34,6 +36,7 @@ def validate_evaluation_payload(
     Reflective validator that reviews candidate analysis for grounding, rubric adherence,
     and calculates a confidence score.
     """
+    started = time.perf_counter()
     resume_lower = resume_text.lower()
     fit_score = evaluation.get("fit_score", 0)
     strengths = evaluation.get("strengths", [])
@@ -101,7 +104,7 @@ def validate_evaluation_payload(
         user_id=None,
         agent="ValidatorAgent",
         tool="ConfidenceScorerAndAuditor",
-        latency_ms=18.6,
+        latency_ms=round((time.perf_counter() - started) * 1000, 2),
         status="SUCCESS" if is_valid else "RETRY_RECOMMENDED" if retry_needed else "FLAGGED",
         details={
             "confidence_score": confidence,

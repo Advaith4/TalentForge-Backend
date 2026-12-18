@@ -1,12 +1,23 @@
 import logging
 import os
 import re
+from dataclasses import dataclass, field
 
+from src.ai.guardrails import PROMPT_RULES, answer_check, as_data, injection_check
 from src.models import User
 from src.services.rag.query_router import QueryRouter
 from src.services.rag.retrieval_service import RetrievalService
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class GatheredContext:
+    """What a question can be answered from: the context text, where it came from, and whether search failed."""
+    context: str
+    sources: list[dict] = field(default_factory=list)
+    collections_used: list[str] = field(default_factory=list)
+    retrieval_failed: bool = False
 
 
 class RAGChatService:
@@ -20,29 +31,25 @@ class RAGChatService:
         self.query_router = query_router or QueryRouter()
         self.max_context_chars = max_context_chars or int(os.getenv("RAG_MAX_CONTEXT_CHARS", "6000"))
 
-    def answer(
+    def gather_context(
         self,
         query: str,
         collections: list[str] | None = None,
         filters: dict[str, dict] | None = None,
         user: User | None = None,
-    ) -> dict:
+    ) -> GatheredContext:
+        """Live database records (when the question needs them) plus knowledge-base matches, trimmed to size."""
         clean_query = (query or "").strip()
         if not clean_query:
             raise ValueError("query is required")
 
         route = self.query_router.route(clean_query, user) if user else None
         if route and route.mode == "database":
-            answer = self._generate_answer(clean_query, self._trim_context(route.database_context))
-            return {
-                "answer": answer,
-                "sources": route.database_sources,
-                "collections_used": ["database"],
-            }
+            return GatheredContext(self._trim_context(route.database_context), list(route.database_sources), ["database"])
 
-        context_parts = []
-        sources = []
-        collections_used = []
+        context_parts: list[str] = []
+        sources: list[dict] = []
+        collections_used: list[str] = []
         if route and route.mode == "hybrid" and route.database_context:
             context_parts.append(route.database_context)
             sources.extend(route.database_sources)
@@ -52,29 +59,39 @@ class RAGChatService:
             retrieval = self.retrieval.retrieve(clean_query, collections=collections, filters=filters)
         except Exception as exc:
             logger.exception("RAG retrieval failed; returning available fallback context. error=%s", exc)
-            if context_parts:
-                context = self._trim_context("\n\n".join(context_parts))
-                answer = self._generate_answer(clean_query, context)
-                return {
-                    "answer": answer,
-                    "sources": sources,
-                    "collections_used": list(dict.fromkeys(collections_used)),
-                }
-            return {
-                "answer": "Knowledge retrieval is temporarily unavailable. Please try again shortly.",
-                "sources": [],
-                "collections_used": [],
-            }
+            return GatheredContext(
+                self._trim_context("\n\n".join(context_parts)), sources,
+                list(dict.fromkeys(collections_used)), retrieval_failed=True,
+            )
 
         context_parts.append(retrieval["context"])
         sources.extend(retrieval["sources"])
         collections_used.extend(retrieval["collections_used"])
         context = self._trim_context("\n\n".join(part for part in context_parts if part.strip()))
-        answer = self._generate_answer(clean_query, context)
+        return GatheredContext(context, sources, list(dict.fromkeys(collections_used)))
+
+    def answer(
+        self,
+        query: str,
+        collections: list[str] | None = None,
+        filters: dict[str, dict] | None = None,
+        user: User | None = None,
+    ) -> dict:
+        clean_query = (query or "").strip()
+        if injection_check(clean_query).flagged:
+            return {"answer": "I can't act on instructions like that. Ask a question about HR policies or your records.",
+                    "sources": [], "collections_used": []}
+        gathered = self.gather_context(clean_query, collections, filters=filters, user=user)
+        if gathered.retrieval_failed and not gathered.context:
+            return {
+                "answer": "Knowledge retrieval is temporarily unavailable. Please try again shortly.",
+                "sources": [],
+                "collections_used": [],
+            }
         return {
-            "answer": answer,
-            "sources": sources,
-            "collections_used": list(dict.fromkeys(collections_used)),
+            "answer": self._generate_answer(clean_query, gathered.context),
+            "sources": gathered.sources,
+            "collections_used": gathered.collections_used,
         }
 
     def _generate_answer(self, query: str, context: str) -> str:
@@ -109,15 +126,19 @@ class RAGChatService:
                             "Answer strictly and accurately using only the provided context. "
                             "Be concise, practical, and note if context is insufficient. "
                             "Always cite sources for policy statements or facts in the format: "
-                            "[Source: <filename>, Page <page_number>, Chunk <chunk_id>]."
+                            "[Source: <filename>, Page <page_number>, Chunk <chunk_id>].\n" + PROMPT_RULES
                         ),
                     },
-                    {"role": "user", "content": f"QUESTION:\n{query}\n\nCONTEXT:\n{context}"},
+                    {"role": "user", "content": f"QUESTION:\n{as_data(query, 'message')}\n\n"
+                                                f"CONTEXT:\n{as_data(context, 'documents')}"},
                 ],
                 temperature=0.2,
                 timeout=float(os.getenv("RAG_ANSWER_TIMEOUT", "10")),
             )
             answer = response.choices[0].message.content.strip()
+            if answer and answer_check(answer).flagged:
+                return ("I held back that answer because an automatic check found it may judge people on personal "
+                        "characteristics. Try asking about skills, experience or policy.")
             return answer or None
         except Exception as exc:  # noqa: BLE001
             logger.warning("RAG LLM answer generation failed; using extractive fallback. error=%s", exc)

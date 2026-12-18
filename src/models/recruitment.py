@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from sqlalchemy import CheckConstraint
 from sqlmodel import Field, SQLModel
 
 from src.shared.time import utc_now_naive
@@ -43,7 +44,12 @@ class JobPosting(SQLModel, table=True):
     title: str = Field(max_length=200)
     description: str
     required_skills: str = Field(default="")
+    # The department is department_id. `department` is a copy of its name for display and search, kept in step by
+    # services/workforce/departments.py; old rows may hold free text with no department_id until HR links them.
+    department_id: int | None = Field(default=None, foreign_key="departments.id", index=True)
     department: str = Field(default="", max_length=120)
+    # Optional: a manager who may see this job's candidates even outside their own department.
+    hiring_manager_id: int | None = Field(default=None, foreign_key="users.id", index=True)
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
     status: str = Field(default="OPEN", max_length=20, index=True)
@@ -51,9 +57,22 @@ class JobPosting(SQLModel, table=True):
     created_by: int = Field(foreign_key="users.id", index=True)
 
 
+# Hiring stages in board order. Change them only together with services/recruitment/pipeline.py and a migration.
+APPLICATION_STAGES = ("Applied", "Under Review", "Shortlisted", "Selected", "Hired", "Rejected")
+
+
 class CandidateApplication(SQLModel, table=True):
-    """Candidate application with parsed resume text."""
+    """Candidate application with parsed resume text.
+
+    Change `status` only through services/recruitment/pipeline.move_stage, which records the history.
+    """
     __tablename__ = "candidate_applications"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('Applied', 'Under Review', 'Shortlisted', 'Selected', 'Hired', 'Rejected')",
+            name="ck_candidate_applications_status",
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     candidate_user_id: int = Field(foreign_key="users.id", index=True)
@@ -61,6 +80,25 @@ class CandidateApplication(SQLModel, table=True):
     resume_text: str
     application_date: datetime = Field(default_factory=utc_now_naive)
     status: str = Field(default="Applied", max_length=30, index=True)
+    stage_changed_at: datetime | None = Field(default=None)
+    # Raised on every stage change, so two people moving the same card can't silently overwrite each other.
+    version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
+
+
+class ApplicationStageEvent(SQLModel, table=True):
+    """One stage change of an application: the pipeline's history and audit trail."""
+    __tablename__ = "application_stage_events"
+
+    id: int | None = Field(default=None, primary_key=True)
+    application_id: int = Field(foreign_key="candidate_applications.id", index=True)
+    from_stage: str | None = Field(default=None, max_length=30)
+    to_stage: str = Field(max_length=30)
+    actor_user_id: int | None = Field(default=None, foreign_key="users.id")
+    # Where the change came from: manual, ai_review, interview, hire or application.
+    source: str = Field(default="manual", max_length=30)
+    # Internal note, e.g. why a candidate was rejected. Never shown to the candidate.
+    reason: str = Field(default="", max_length=1000)
+    created_at: datetime = Field(default_factory=utc_now_naive, index=True)
 
 
 class ApplicationAIAnalysis(SQLModel, table=True):

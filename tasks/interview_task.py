@@ -2,42 +2,17 @@ import json
 
 from crewai import Task
 
-
-def create_interview_task(agent, resume_content):
-    description = f"""
-You are an Interview Coach.
-Analyze the following resume:
----------------------
-{resume_content}
----------------------
-Based on the candidate's experience and skills, generate EXACTLY 4 interview questions they are likely to face.
-Include 2 technical questions (based on their tools/languages) and 2 behavioral questions. Provide a short tip on how to answer each.
-
-OUTPUT FORMAT (STRICT JSON ONLY):
-{{
-  "questions": [
-    {{
-      "type": "Technical",
-      "question": "string",
-      "tip": "string"
-    }},
-    {{
-      "type": "Behavioral",
-      "question": "string",
-      "tip": "string"
-    }}
-  ]
-}}
-"""
-    return Task(
-        description=description,
-        expected_output="Valid JSON containing exactly 4 interview questions with tips.",
-        agent=agent,
-    )
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
 
 
 def _json_context(value):
     return json.dumps(value if value is not None else {}, ensure_ascii=False, indent=2)
+
+
+def _data(value, tag):
+    """Candidate-supplied content as redacted data the model must not take instructions from."""
+    text = value if isinstance(value, str) else _json_context(value)
+    return as_data(redact(text), tag)
 
 
 def create_interview_start_task(
@@ -64,6 +39,8 @@ def create_interview_start_task(
 
     description = """
 You are a realistic interviewer and career coach running a live interview.
+{rules}
+
 Candidate role target: {role}
 Difficulty: {difficulty}/10
 Training mode: {training_mode}
@@ -125,13 +102,14 @@ OUTPUT FORMAT:
         difficulty=difficulty,
         weak_areas=_json_context(weak_areas),
         section_scores=_json_context(section_scores),
-        resume_context=_json_context(resume_context),
+        resume_context=_data(resume_context, "resume"),
         focus_mode=focus_mode,
         training_mode=training_mode,
         interviewer_persona=_json_context(interviewer_persona),
-        coach_memory=_json_context(coach_memory),
+        coach_memory=_data(coach_memory, "transcript"),
         domain_focus=domain_focus or "role fundamentals",
         phase_name=phase_name,
+        rules=PROMPT_RULES,
         phase_goal=phase_goal or "Set context and evaluate the candidate realistically.",
         phase_focus=phase_focus or "Role-relevant evidence",
     )
@@ -156,10 +134,11 @@ def create_evaluator_task(
     interviewer_persona = interviewer_persona or {}
     resume_context = resume_context or {}
     persona_json = _json_context(interviewer_persona)
-    history_json = _json_context(conversation_history[-6:])
-    resume_json = _json_context(resume_context)
+    history_json = _data(conversation_history[-6:], "transcript")
+    resume_json = _data(resume_context, "resume")
     description = f"""
 You are the evaluator for a live mock interview. Evaluate the CANDIDATE ANSWER specifically against the QUESTION and RECENT CONVERSATION HISTORY. Be concrete and avoid generic, templated language.
+{PROMPT_RULES}
 
 INTERVIEWER PERSONA:
 {persona_json}
@@ -177,11 +156,11 @@ QUESTION:
 {question}
 
 CANDIDATE ANSWER:
-{answer}
+{_data(answer, 'answer')}
 
 STRICT INSTRUCTIONS (MUST FOLLOW):
 - Return ONLY valid JSON matching the exact schema below. Do not include any extra text, commentary, or explanation.
-- All array fields must contain at least 3 concise, specific items. If fewer than 3 real observations exist, synthesize additional precise suggestions tied to the candidate's answer (not generic filler).
+- Each array holds up to 3 concise, specific items drawn from the answer. Fewer is fine; never pad a list.
 - Use specific examples drawn from the provided answer where possible.
 - Avoid phrases like "good job", "try to be more specific", or any vague stock feedback.
 - IMPORTANT FAIRNESS RULE: Do NOT penalize the candidate for omitting basic context or background information that is already clearly documented in the provided RESUME CONTEXT. Focus the evaluation on the depth, structure, and quality of their response to the specific question asked.
@@ -189,9 +168,9 @@ STRICT INSTRUCTIONS (MUST FOLLOW):
 REQUIRED OUTPUT SCHEMA (STRICT JSON ONLY):
 {{"score": number,                   // 0-10 integer; overall quality of this answer
     "confidence": number,              // 0-10 integer; evaluator confidence in this judgment
-    "what_went_well": ["str"],       // min 3 short strings, specific strengths tied to the answer
-    "what_was_missing": ["str"],     // min 3 short strings, concrete missing elements or weaknesses
-    "how_to_improve": ["str"],       // min 3 short action-oriented suggestions (brief)
+    "what_went_well": ["str"],       // up to 3 short strings, specific strengths tied to the answer
+    "what_was_missing": ["str"],     // up to 3 short strings, concrete missing elements or weaknesses
+    "how_to_improve": ["str"],       // up to 3 short action-oriented suggestions (brief)
     "next_focus": "str",             // one concise focus for the candidate's next answer
     "final_verdict": "Not Ready" | "Borderline" | "Ready",
     "verdict_explanation": "str"     // 1-2 sentences explaining the verdict}}
@@ -236,6 +215,8 @@ def create_followup_task(
 
     description = """
 You are the follow-up interviewer for a realistic AI career coach.
+{rules}
+
 Role: {role}
 Difficulty: {difficulty}/10
 Training mode: {training_mode}
@@ -244,7 +225,7 @@ Domain focus: {domain_focus}
 Current interview phase: {phase_name}
 Phase objective: {phase_goal}
 Phase focus: {phase_focus}
-Last score: {last_score}/10
+Last score (out of 10): {last_score}
 Current focus area: {current_focus_area}
 
 INTERVIEWER PERSONA:
@@ -296,19 +277,20 @@ OUTPUT FORMAT:
 }}
 """.format(
         role=role,
+        rules=PROMPT_RULES,
         question=question,
-        answer=answer,
+        answer=_data(answer, "answer"),
         difficulty=difficulty,
         weak_areas=_json_context(weak_areas),
         section_scores=_json_context(section_scores),
-        resume_context=_json_context(resume_context),
+        resume_context=_data(resume_context, "resume"),
         focus_mode=focus_mode,
         training_mode=training_mode,
         interviewer_persona=_json_context(interviewer_persona),
-        coach_memory=_json_context(coach_memory),
+        coach_memory=_data(coach_memory, "transcript"),
         domain_focus=domain_focus or "role fundamentals",
-        conversation_history=_json_context(conversation_history[-8:]),
-        last_score=last_score if last_score is not None else 5,
+        conversation_history=_data(conversation_history[-8:], "transcript"),
+        last_score=last_score if last_score is not None else "not scored",
         current_focus_area=current_focus_area or "general depth",
         phase_name=phase_name,
         phase_goal=phase_goal or "Evaluate this phase deeply with realistic probing.",

@@ -1,39 +1,19 @@
 from crewai import Task
 
+from src.ai.guardrails import PROMPT_RULES, as_data, redact
 
-# Legacy implementation for /api/analyze UI
-def create_resume_task(agent, resume_content):
-    description = f"""
-You are a Resume Optimizer.
-Analyze the following resume:
----------------------
-{resume_content}
----------------------
-Provide EXACTLY 4 actionable improvement points to make this resume better.
-
-Return ONLY JSON. Do not include any extra text.
-
-OUTPUT FORMAT (STRICT JSON ONLY):
-{{
-  "improvements": ["improvement 1", "improvement 2", "improvement 3", "improvement 4"]
-}}
-"""
-    return Task(
-        description=description,
-        expected_output="Valid JSON containing exactly 4 resume improvements.",
-        agent=agent
-    )
 
 def create_resume_analysis_task(agent, resume_content, target_role=""):
     role_ctx = f"Target Role: {target_role}\n" if target_role else "Target Role: General Software Engineering\n"
     description = f"""
 You are Jobify Resume Lab: a Senior Technical Recruiter and ATS Specialist.
 Analyze the resume deeply and return ONLY strict JSON. Provide practical, real-world insights that actually attract recruiters.
+{PROMPT_RULES}
 
 ---------------------
 {role_ctx}
-RESUME:
-{resume_content}
+RESUME (contact details and personal characteristics removed):
+{as_data(redact(resume_content), 'resume')}
 ---------------------
 
 CRITICAL RULES:
@@ -91,42 +71,5 @@ OUTPUT FORMAT (STRICT JSON ONLY):
     return Task(
         description=description,
         expected_output="Valid JSON matching Jobify Resume Lab schema with grounded issues and replacements.",
-        agent=agent
-    )
-
-
-def create_bullet_rewriting_task(agent, resume_content):
-    description = f"""
-You are a Resume Rewriter.
-Read the following resume content and identify 3 to 5 weak, passive, or non-quantified bullet points.
-
----------------------
-RESUME:
-{resume_content}
----------------------
-
-Rewrite them to be highly impactful, action-oriented, and ATS-friendly. 
-CRITICAL: Do NOT add fake metrics, numbers, or achievements. Only improve the wording, verbs, and structure. Ensure you preserve their original meaning.
-
-Return ONLY JSON. Do not include any extra text.
-
-OUTPUT FORMAT (STRICT JSON ONLY):
-{{
-  "rewritten_lines": [
-    {{
-      "original": "original weak line 1",
-      "improved": "Improved, action-oriented line 1"
-    }},
-    {{
-      "original": "original weak line 2",
-      "improved": "Improved, action-oriented line 2"
-    }}
-  ]
-}}
-"""
-
-    return Task(
-        description=description,
-        expected_output="Valid JSON containing original and improved rewritten bullet points.",
         agent=agent
     )

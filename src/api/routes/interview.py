@@ -23,10 +23,12 @@ from fastapi import (
     HTTPException,
     UploadFile,
 )
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from src.api.dependencies import get_current_user
+from src.ai.output import evaluation_or_heuristic
+from src.api.dependencies import ai_rate_limit, get_current_user
 from src.api.routes.interview_intelligence import router as intelligence_router
 from src.database.connection import get_session
 from src.models import (
@@ -37,6 +39,7 @@ from src.models import (
     User,
 )
 from src.resume_lab import analyze_resume, dumps_json, load_json_field, parse_resume
+from src.services.recruitment import scope
 from src.services.interview_status import (
     INTERVIEW_STATUS_ACTIVE,
     INTERVIEW_STATUS_ANALYZING,
@@ -64,7 +67,6 @@ from src.services.interview_core import (
     _is_interview_complete_after_answer,
     _latest_candidate_resume_text,
     _memory_snapshot,
-    _normalize_and_repair_evaluation,
     _normalize_focus_type,
     _normalize_persona,
     _normalize_training_mode,
@@ -392,9 +394,9 @@ def _enqueue_hiring_intelligence_if_needed(
     logger.info("hiring_intelligence_enqueued session_id=%s", rec.id)
     return True
 
-@router.post("/start")
-@router.post("/start-for-application")
-@router.post("/start-from-resume")
+@router.post("/start", dependencies=[Depends(ai_rate_limit("interview"))])
+@router.post("/start-for-application", dependencies=[Depends(ai_rate_limit("interview"))])
+@router.post("/start-from-resume", dependencies=[Depends(ai_rate_limit("interview"))])
 def start_interview(
     req: StartForApplicationReq,
     db: Session = Depends(get_session),
@@ -676,7 +678,7 @@ def record_proctoring_violation(
     }
 
 
-@router.post("/answer")
+@router.post("/answer", dependencies=[Depends(ai_rate_limit("interview"))])
 def submit_answer(
     req: AnswerReq,
     background_tasks: BackgroundTasks,
@@ -850,7 +852,6 @@ def _submit_answer_impl(
         logger.error("Interview answer failed: %s", exc, exc_info=True)
         result = {
             "next_question": f"Let's try a different angle. Can you tell me about a specific project where you demonstrated {context.get('current_focus_area', 'your skills')}?",
-            "evaluation": {"score": 5, "what_went_well": ["Answered under pressure"], "what_was_missing": ["Detail and specificity"], "how_to_improve": ["Try again with a concrete example"], "next_focus": context.get("current_focus_area", "general role fit")},
             "focus_area": context.get("current_focus_area", "general"),
             "focus_type": "general",
             "adaptive_mode": focus_mode,
@@ -867,22 +868,16 @@ def _submit_answer_impl(
     state["answers"].append(answer_text)
     phase_turn_count = phase_turn_count_for_answer
     
-    raw_eval = result.get("evaluation", {})
-    if isinstance(raw_eval, str):
-        try:
-            import json
-            raw_eval = json.loads(raw_eval)
-        except Exception:
-            raw_eval = {"score": 5}
-    if not isinstance(raw_eval, dict):
-        raw_eval = {"score": 5}
-        
-    score = raw_eval.get("score", 5)
-    try:
-        score = int(score)
-    except (TypeError, ValueError):
-        score = 5
+    # The AI's evaluation if usable; otherwise a heuristic score labelled source="heuristic". No invented feedback.
+    normalized_eval = evaluation_or_heuristic(
+        result.get("evaluation"),
+        answer_text,
+        (context.get("resume_context") or {}).get("skills"),
+        context.get("current_focus_area", ""),
+    )
+    score = normalized_eval["score"]
     state["scores"].append(score)
+    state.setdefault("score_sources", []).append(normalized_eval["source"])
     avg = sum(state["scores"]) / len(state["scores"]) if state["scores"] else None
 
     new_diff = result.get("new_difficulty", state["difficulty"])
@@ -968,8 +963,6 @@ def _submit_answer_impl(
     state["personalization_context"] = context
 
     now = utc_now_naive().isoformat()
-    # Normalize and repair evaluator output into the strict schema
-    normalized_eval = _normalize_and_repair_evaluation(raw_eval, context.get("current_focus_area", ""))
     feedback = _format_feedback_message(
         normalized_eval,
         context.get("current_focus_area", ""),
@@ -1228,7 +1221,7 @@ def delete_session(
     return {"message": "Session deleted"}
 
 
-@router.post("/{session_id}/credibility")
+@router.post("/{session_id}/credibility", dependencies=[Depends(ai_rate_limit("analysis"))])
 def get_credibility_report(
     session_id: int,
     force: bool = False,
@@ -1246,6 +1239,8 @@ def get_credibility_report(
         raise HTTPException(status_code=404, detail="Interview session not found.")
     if current_user.role not in ("hr", "manager", "admin") and rec.user_id != current_user.id:
         raise HTTPException(status_code=403, detail="Unauthorized access to this credibility report.")
+    if current_user.role == "manager" and rec.user_id != current_user.id:
+        scope.require_interview(db, current_user, session_id)
 
     try:
         report = analyze_credibility(db, session_id, force=force)
@@ -1260,11 +1255,17 @@ def get_credibility_report(
 router.include_router(intelligence_router)
 
 
-@router.post("/transcribe")
+# Whisper's own upload limit is 25 MB; thirty minutes of browser audio (Opus) is well under it.
+MAX_TRANSCRIBE_BYTES = 25 * 1024 * 1024
+MAX_TRANSCRIBE_SECONDS = 1800
+TRANSCRIBE_EXTENSIONS = {".webm", ".ogg", ".oga", ".wav", ".mp3", ".m4a", ".mp4", ".mpeg", ".mpga", ".flac"}
+
+
+@router.post("/transcribe", dependencies=[Depends(ai_rate_limit("interview"))])
 async def transcribe_audio(
     audio_file: UploadFile = File(...),
-    duration_seconds: float | None = Form(default=None),
-    request_id: str | None = Form(default=None),
+    duration_seconds: float | None = Form(default=None, ge=0, le=MAX_TRANSCRIBE_SECONDS),
+    request_id: str | None = Form(default=None, max_length=100),
     current_user: User = Depends(get_current_user),
 ):
     """Transcribe an audio file using Groq Whisper."""
@@ -1286,10 +1287,17 @@ async def transcribe_audio(
     if audio_file.filename:
         _, ext = os.path.splitext(audio_file.filename)
         if ext:
-            suffix = ext
+            suffix = ext.lower()
+    if suffix not in TRANSCRIBE_EXTENSIONS:
+        raise HTTPException(status_code=415, detail="Record again: this audio format isn't supported.")
+
+    content = await audio_file.read(MAX_TRANSCRIBE_BYTES + 1)
+    if len(content) > MAX_TRANSCRIBE_BYTES:
+        raise HTTPException(status_code=413, detail="This recording is too long. Keep each answer under 30 minutes.")
+    if not content:
+        raise HTTPException(status_code=422, detail="The recording is empty. Record your answer again.")
 
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        content = await audio_file.read()
         tmp.write(content)
         tmp_path = tmp.name
 
@@ -1305,7 +1313,9 @@ async def transcribe_audio(
             duration_seconds,
             cache_key,
         )
-        metadata = transcribe_audio_metadata(
+        # Transcription is a blocking network call; run it off the event loop so other requests keep flowing.
+        metadata = await run_in_threadpool(
+            transcribe_audio_metadata,
             tmp_path,
             mime_type=audio_file.content_type,
             client_duration_seconds=duration_seconds,

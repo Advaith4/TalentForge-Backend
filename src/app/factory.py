@@ -20,12 +20,14 @@ from src.api.routes import (
     mock_interview,
     notifications,
     onboarding,
+    pipeline,
     profile,
     promotions,
     rag,
     resume,
     salary,
     system,
+    tafo,
     tickets,
     training,
 )
@@ -67,6 +69,7 @@ def create_app() -> FastAPI:
         resume,
         jobs,
         applications,
+        pipeline,
         candidates,
         employees,
         dashboard,
@@ -83,6 +86,7 @@ def create_app() -> FastAPI:
         training,
         profile,
         rag,
+        tafo,
         admin,
     ):
         application.include_router(module.router)

@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import date
 from typing import Any
@@ -9,6 +10,7 @@ from src.models import (
     CandidateApplication,
     CandidateDocument,
     CandidateProfile,
+    Department,
     Employee,
     EmployeeDocument,
     EmployeeLifecycleEvent,
@@ -23,8 +25,12 @@ from src.models import (
 )
 from src.resume_lab import parse_resume
 from src.services.recruitment_ai import application_payload
+from src.services.workforce import departments as dept_service
 from src.shared.time import utc_now_naive
 
+from .pipeline import HIRED, move_stage
+
+logger = logging.getLogger(__name__)
 from .schemas import HireApplicationReq
 
 
@@ -47,29 +53,37 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
 
     candidate.role = "employee"
     candidate.target_role = req.designation.strip() or job.title
-    application.status = "Hired"
+    move_stage(session, application, HIRED, actor_user_id=hired_by, source="hire", job_title=job.title)
 
     # Retrieve candidate profile and documents
     candidate_profile = session.exec(select(CandidateProfile).where(CandidateProfile.user_id == candidate.id)).first()
+
+    if req.department_id is not None or req.department.strip():
+        dept = dept_service.resolve(session, req.department_id, req.department)
+    else:
+        dept = session.get(Department, job.department_id) if job.department_id else None
 
     if employee is None:
         employee = Employee(
             user_id=candidate.id,
             employee_code=(req.employee_code or _next_employee_code(session)).strip(),
-            department=req.department.strip() or job.department,
+            department=job.department,  # replaced below when the department is known
             designation=req.designation.strip() or job.title,
             salary=req.salary,
             joining_date=req.joining_date or date.today(),
             skills=skills,
         )
     else:
-        employee.department = req.department.strip() or employee.department or job.department
+        if dept is None and not employee.department_id:
+            employee.department = employee.department or job.department
         employee.designation = req.designation.strip() or employee.designation or job.title
         employee.salary = req.salary if req.salary is not None else employee.salary
         employee.joining_date = req.joining_date or employee.joining_date or date.today()
         employee.skills = employee.skills or skills
         if req.employee_code:
             employee.employee_code = req.employee_code.strip()
+    if dept is not None:
+        dept_service.assign(employee, dept)
 
     # Pre-populate Employee fields if candidate profile exists
     if candidate_profile:
@@ -149,7 +163,7 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
     # Smart Onboarding Template Assignment (by department if not manually provided)
     onboard_tmpl_id = req.onboarding_template_id
     if not onboard_tmpl_id:
-        dept = req.department.strip() or job.department or ""
+        dept = employee.department or ""
         templates = session.exec(select(OnboardingTemplate).where(OnboardingTemplate.is_active == True)).all()
         for t in templates:
             if dept.lower() in t.name.lower() or t.name.lower() in dept.lower():
@@ -222,7 +236,12 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
         session.commit()
     except Exception as exc:
         session.rollback()
-        raise HTTPException(status_code=409, detail=f"Could not create employee record: {exc}") from exc
+        # The database message can name tables, columns and values; log it, don't send it to the browser.
+        logger.exception("hire_failed application_id=%s", application_id)
+        raise HTTPException(
+            status_code=409,
+            detail="Could not create the employee record. Check that the employee code isn't already in use, then try again.",
+        ) from exc
 
     session.refresh(employee)
     session.refresh(application)

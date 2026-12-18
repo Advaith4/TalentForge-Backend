@@ -38,5 +38,3 @@ services:
       - key: GROQ_API_KEY
         sync: false
 
-      - key: MODEL_NAME
-        value: llama-3.1-8b-instant

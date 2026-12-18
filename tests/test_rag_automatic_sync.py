@@ -54,6 +54,7 @@ def test_job_api_create_update_delete_syncs_to_chroma(monkeypatch, tmp_path):
             "title": "Platform Engineer",
             "description": "Own Kubernetes platform reliability.",
             "required_skills": "Kubernetes, Terraform",
+            "department": "Engineering",
         },
     )
     assert created.status_code == 201, created.text

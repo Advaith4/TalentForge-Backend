@@ -27,8 +27,11 @@ from src.models import (
     User,
 )
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
+from src.services.recruitment import scope
 from src.services.recruitment.hire import hire_candidate
-from src.services.recruitment.schemas import HireApplicationReq
+from src.services.recruitment.pipeline import REJECTED, SHORTLISTED, HIRED, move_stage, record_application
+from src.services.recruitment.queries import stage_history
+from src.services.recruitment.schemas import HireApplicationReq, StageChangeReq
 from src.services.recruitment_ai import (
     analysis_payload,
     analyze_application,
@@ -81,6 +84,8 @@ async def apply_to_job(
         status="Applied",
     )
     session.add(application)
+    session.flush()
+    record_application(session, application, actor_user_id=current_user.id)
     session.commit()
     session.refresh(application)
 
@@ -131,6 +136,9 @@ def list_applications(
         CandidateApplication.application_date.desc(),
         CandidateApplication.id.desc(),
     )
+    job_ids = scope.visible_job_ids(session, current_user)
+    if job_ids is not None:
+        stmt = stmt.where(CandidateApplication.job_id.in_(job_ids or [-1]))
     if status and status.lower() != "all":
         stmt = stmt.where(CandidateApplication.status == status)
     if page is not None:
@@ -151,11 +159,44 @@ def reanalyze_application(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager")),
 ):
+    application = scope.require_application(session, current_user, application_id)
+    analyze_application(session, application_id, force=True)
+    return {"success": True, "application": application_payload(session, application)}
+
+
+@router.post("/{application_id}/stage")
+def change_application_stage(
+    application_id: int,
+    body: StageChangeReq,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("hr")),
+):
+    """Move an application to another pipeline stage, as dragging its card on the board does."""
     application = session.get(CandidateApplication, application_id)
     if not application:
         raise HTTPException(status_code=404, detail="Application not found")
-    analyze_application(session, application_id, force=True)
-    return {"success": True, "application": application_payload(session, application)}
+    job = session.get(JobPosting, application.job_id)
+    move_stage(session, application, body.to_stage, actor_user_id=current_user.id, reason=body.reason,
+               expected_version=body.version, job_title=job.title if job else None)
+    session.commit()
+    session.refresh(application)
+    return {
+        "id": application.id,
+        "status": application.status,
+        "version": application.version,
+        "stage_changed_at": application.stage_changed_at.isoformat() if application.stage_changed_at else None,
+    }
+
+
+@router.get("/{application_id}/stage-history")
+def get_stage_history(
+    application_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("hr", "manager")),
+):
+    """Stage changes, newest first. Includes internal rejection reasons, so it is staff only."""
+    scope.require_application(session, current_user, application_id)
+    return stage_history(session, application_id)
 
 
 @router.post("/{application_id}/hire", status_code=201)
@@ -176,9 +217,7 @@ def get_job_rankings(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("hr", "manager")),
 ):
-    job = session.get(JobPosting, job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = scope.require_job(session, current_user, job_id)
     rankings = rank_applications_for_job(session, job_id)
     if page is not None:
         paged = paginate_sequence(rankings, page, page_size)
@@ -312,9 +351,7 @@ def submit_hitl_decision(
     """
     Human-in-the-Loop decision point: HR reviews, approves, rejects, or modifies AI assessment.
     """
-    application = session.get(CandidateApplication, application_id)
-    if not application:
-        raise HTTPException(status_code=404, detail="Application not found")
+    application = scope.require_application(session, current_user, application_id)
 
     analysis = session.exec(
         select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == application_id)
@@ -327,19 +364,25 @@ def submit_hitl_decision(
     if body.new_score is not None:
         analysis.fit_score = body.new_score
 
+    next_stage = None
     if body.decision == "approve":
         analysis.hitl_status = "approved"
         if analysis.fit_score >= 60:
-            application.status = "shortlisted"
+            next_stage = SHORTLISTED
     elif body.decision == "reject":
         analysis.hitl_status = "rejected"
-        application.status = "rejected"
+        next_stage = REJECTED
     elif body.decision == "modify":
         analysis.hitl_status = "modified"
         if body.notes:
             analysis.observations = f"Manual HR Override: {body.notes}"
         if analysis.fit_score >= 60:
-            application.status = "shortlisted"
+            next_stage = SHORTLISTED
+    # The review is still recorded for a hired candidate, but it no longer moves them.
+    if next_stage and application.status != HIRED:
+        job = session.get(JobPosting, application.job_id)
+        move_stage(session, application, next_stage, actor_user_id=current_user.id, source="ai_review",
+                   reason=body.notes or "Rejected in AI review", job_title=job.title if job else None)
 
     analysis.hitl_reviewed_by = current_user.id
     analysis.hitl_reviewed_at = utc_now_naive()
@@ -378,6 +421,7 @@ def get_application_audit_trail(
     """
     Retrieves full audit log history for an application.
     """
+    scope.require_application(session, current_user, application_id)
     logs = session.exec(
         select(AuditLog)
         .where(AuditLog.resource_type == "application", AuditLog.resource_id == application_id)
@@ -414,9 +458,7 @@ def submit_human_evaluation(
     """
     Submits 1-5 Likert Human-in-the-Loop evaluation for candidate screening.
     """
-    app_record = session.get(CandidateApplication, application_id)
-    if not app_record:
-        raise HTTPException(status_code=404, detail="Application not found")
+    scope.require_application(session, current_user, application_id)
 
     composite = round((body.correctness + body.helpfulness + body.completeness + body.safety_groundedness) / 4.0, 2)
     evaluation = HumanEvaluation(
@@ -449,7 +491,11 @@ def get_human_evaluation_summary(
     """
     Aggregated statistics across all human evaluations in the system.
     """
-    evals = session.exec(select(HumanEvaluation)).all()
+    stmt = select(HumanEvaluation)
+    app_ids = scope.visible_application_ids(session, current_user)
+    if app_ids is not None:
+        stmt = stmt.where(HumanEvaluation.application_id.in_(app_ids or [-1]))
+    evals = session.exec(stmt).all()
     if not evals:
         return {
             "total_evaluations": 0,
@@ -489,6 +535,7 @@ def get_application_human_evaluations(
     """
     Retrieves human evaluation feedback history for a specific application.
     """
+    scope.require_application(session, current_user, application_id)
     evals = session.exec(
         select(HumanEvaluation)
         .where(HumanEvaluation.application_id == application_id)

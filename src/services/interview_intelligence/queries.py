@@ -39,13 +39,26 @@ def _recommendation_label(score: float) -> str:
     return "Not Recommended"
 
 
-def intelligence_leaderboard(db: Session):
+def _scoped(statement, model, job_ids: list[int] | None):
+    """Limit a query to the given jobs (a manager's department). None means no limit."""
+    if job_ids is None:
+        return statement
+    application_ids = select(CandidateApplication.id).where(CandidateApplication.job_id.in_(job_ids or [-1]))
+    if model is InterviewSession:
+        return statement.where(InterviewSession.application_id.in_(application_ids))
+    if model is CandidateCredibilityReport:
+        return statement.where(CandidateCredibilityReport.session_id.in_(
+            select(InterviewSession.id).where(InterviewSession.application_id.in_(application_ids))))
+    return statement.where(CandidateApplication.job_id.in_(job_ids or [-1]))
+
+
+def intelligence_leaderboard(db: Session, job_ids: list[int] | None = None):
     'Ranked candidate leaderboard combining resume, interview, and credibility scores.'
     from src.models import ApplicationAIAnalysis
 
-    sessions = db.exec(
-        select(InterviewSession).where(InterviewSession.status.in_(list(VISIBLE_INTERVIEW_STATUSES))).order_by(InterviewSession.created_at.desc())
-    ).all()
+    sessions = db.exec(_scoped(
+        select(InterviewSession).where(InterviewSession.status.in_(list(VISIBLE_INTERVIEW_STATUSES))), InterviewSession, job_ids
+    ).order_by(InterviewSession.created_at.desc())).all()
 
     results = []
     seen_candidates = set()
@@ -60,9 +73,9 @@ def intelligence_leaderboard(db: Session):
         if not user:
             continue
 
-        app = db.exec(
-            select(CandidateApplication).where(CandidateApplication.candidate_user_id == uid).order_by(CandidateApplication.application_date.desc())
-        ).first()
+        app = db.exec(_scoped(
+            select(CandidateApplication).where(CandidateApplication.candidate_user_id == uid), CandidateApplication, job_ids
+        ).order_by(CandidateApplication.application_date.desc())).first()
         if not app:
             continue
 
@@ -70,9 +83,7 @@ def intelligence_leaderboard(db: Session):
             select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == app.id)
         ).first()
 
-        credibility_report = db.exec(
-            select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == uid)
-        ).first()
+        credibility_report = db.exec(_scoped(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == uid), CandidateCredibilityReport, job_ids)).first()
 
         interview_avg = session.avg_score or 0
         resume_score = analysis.fit_score if analysis else 0
@@ -106,7 +117,7 @@ def intelligence_leaderboard(db: Session):
     return {"leaderboard": results, "total": len(results)}
 
 
-def intelligence_candidate_report(candidate_id: int, db: Session):
+def intelligence_candidate_report(candidate_id: int, db: Session, job_ids: list[int] | None = None):
     'Full intelligence report for a single candidate.'
     from src.models import ApplicationAIAnalysis, CandidateApplication
 
@@ -114,21 +125,19 @@ def intelligence_candidate_report(candidate_id: int, db: Session):
     if not candidate:
         raise HTTPException(status_code=404, detail="Candidate not found")
 
-    app = db.exec(
-        select(CandidateApplication).where(CandidateApplication.candidate_user_id == candidate_id).order_by(CandidateApplication.application_date.desc())
-    ).first()
+    app = db.exec(_scoped(
+        select(CandidateApplication).where(CandidateApplication.candidate_user_id == candidate_id), CandidateApplication, job_ids
+    ).order_by(CandidateApplication.application_date.desc())).first()
 
     analysis = None
     if app:
         analysis = db.exec(select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == app.id)).first()
 
-    sessions = db.exec(
-        select(InterviewSession).where(InterviewSession.user_id == candidate_id).order_by(InterviewSession.created_at.desc())
-    ).all()
+    sessions = db.exec(_scoped(
+        select(InterviewSession).where(InterviewSession.user_id == candidate_id), InterviewSession, job_ids
+    ).order_by(InterviewSession.created_at.desc())).all()
 
-    credibility_report = db.exec(
-        select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == candidate_id).order_by(CandidateCredibilityReport.created_at.desc())
-    ).first()
+    credibility_report = db.exec(_scoped(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == candidate_id), CandidateCredibilityReport, job_ids).order_by(CandidateCredibilityReport.created_at.desc())).first()
     intelligence_report = None
     if app:
         intelligence_report = db.exec(
@@ -250,7 +259,7 @@ def intelligence_candidate_report(candidate_id: int, db: Session):
     }
 
 
-def intelligence_compare(candidate_ids: list[int], db: Session):
+def intelligence_compare(candidate_ids: list[int], db: Session, job_ids: list[int] | None = None):
     'Compare two or more candidates side-by-side.'
     reports = []
     for cid in candidate_ids:
@@ -261,13 +270,15 @@ def intelligence_compare(candidate_ids: list[int], db: Session):
                 continue
 
             from src.models import ApplicationAIAnalysis, CandidateApplication
-            app = db.exec(
-                select(CandidateApplication).where(CandidateApplication.candidate_user_id == cid).order_by(CandidateApplication.application_date.desc())
-            ).first()
+            app = db.exec(_scoped(
+                select(CandidateApplication).where(CandidateApplication.candidate_user_id == cid), CandidateApplication, job_ids
+            ).order_by(CandidateApplication.application_date.desc())).first()
+            if job_ids is not None and not app:
+                continue  # not a candidate for any of the viewer's jobs
             analysis = db.exec(select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == app.id)).first() if app else None
 
-            sessions = db.exec(select(InterviewSession).where(InterviewSession.user_id == cid).order_by(InterviewSession.created_at.desc())).all()
-            cred = db.exec(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == cid).order_by(CandidateCredibilityReport.created_at.desc())).first()
+            sessions = db.exec(_scoped(select(InterviewSession).where(InterviewSession.user_id == cid), InterviewSession, job_ids).order_by(InterviewSession.created_at.desc())).all()
+            cred = db.exec(_scoped(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == cid), CandidateCredibilityReport, job_ids).order_by(CandidateCredibilityReport.created_at.desc())).first()
 
             interview_avg = 0
             completed = [s for s in sessions if is_successful_interview_status(s.status)]
@@ -300,13 +311,13 @@ def intelligence_compare(candidate_ids: list[int], db: Session):
     return {"comparison": reports}
 
 
-def intelligence_top_candidates(db: Session):
+def intelligence_top_candidates(db: Session, job_ids: list[int] | None = None):
     'Top 5/10 candidates by various metrics.'
     from src.models import ApplicationAIAnalysis, CandidateApplication
 
-    sessions = db.exec(
-        select(InterviewSession).where(InterviewSession.status.in_(list(SUCCESSFUL_INTERVIEW_STATUSES))).order_by(InterviewSession.created_at.desc())
-    ).all()
+    sessions = db.exec(_scoped(
+        select(InterviewSession).where(InterviewSession.status.in_(list(SUCCESSFUL_INTERVIEW_STATUSES))), InterviewSession, job_ids
+    ).order_by(InterviewSession.created_at.desc())).all()
 
     candidates_data = []
     seen = set()
@@ -319,9 +330,9 @@ def intelligence_top_candidates(db: Session):
         if not user:
             continue
 
-        app = db.exec(select(CandidateApplication).where(CandidateApplication.candidate_user_id == uid).order_by(CandidateApplication.application_date.desc())).first()
+        app = db.exec(_scoped(select(CandidateApplication).where(CandidateApplication.candidate_user_id == uid), CandidateApplication, job_ids).order_by(CandidateApplication.application_date.desc())).first()
         analysis = db.exec(select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == app.id)).first() if app else None
-        cred = db.exec(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == uid)).first()
+        cred = db.exec(_scoped(select(CandidateCredibilityReport).where(CandidateCredibilityReport.candidate_id == uid), CandidateCredibilityReport, job_ids)).first()
 
         interview_avg = session.avg_score or 0
         resume_score = analysis.fit_score if analysis else 0

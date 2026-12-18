@@ -1,4 +1,6 @@
+from datetime import date
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -24,33 +26,36 @@ from src.shared.file_validation import (
     safe_filename,
     validate_document,
 )
+from src.shared import validation as v
 from src.shared.time import utc_now_naive
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
 
 class CandidateProfileReq(BaseModel):
-    full_name: str = Field(default="", max_length=200)
-    phone: str = Field(default="", max_length=30)
-    date_of_birth: str | None = None
-    gender: str = Field(default="", max_length=40)
-    location: str = Field(default="", max_length=100)
-    address: str = Field(default="", max_length=500)
-    linkedin_url: str = Field(default="", max_length=500)
-    portfolio_url: str = Field(default="", max_length=500)
-    current_status: str = Field(default="", max_length=60)
-    current_company: str = Field(default="", max_length=200)
-    current_role: str = Field(default="", max_length=200)
-    years_of_experience: float | None = None
-    expected_salary: str = Field(default="", max_length=100)
-    notice_period: str = Field(default="", max_length=100)
-    degree: str = Field(default="", max_length=200)
-    institution: str = Field(default="", max_length=200)
-    graduation_year: str = Field(default="", max_length=20)
-    cgpa_percentage: str = Field(default="", max_length=40)
-    technical_skills: str = Field(default="", max_length=1000)
-    soft_skills: str = Field(default="", max_length=1000)
-    certifications: str = Field(default="", max_length=1000)
+    """Drafts are allowed: any field may be empty, but nothing may be malformed. What a complete profile needs is
+    decided by `_candidate_required`."""
+    full_name: Annotated[v.PersonName, Field(max_length=200)] = ""
+    phone: Annotated[v.Phone, Field(max_length=30)] = ""
+    date_of_birth: v.DateOfBirth = None
+    gender: v.Gender = ""
+    location: Annotated[v.Text, v.min_length(2), Field(max_length=100)] = ""
+    address: Annotated[v.Text, v.min_length(10), Field(max_length=500)] = ""
+    linkedin_url: Annotated[v.LinkedInUrl, Field(max_length=500)] = ""
+    portfolio_url: Annotated[v.WebUrl, Field(max_length=500)] = ""
+    current_status: v.CandidateStatus = ""
+    current_company: Annotated[v.Text, v.min_length(2), Field(max_length=200)] = ""
+    current_role: Annotated[v.Text, v.min_length(2), Field(max_length=200)] = ""
+    years_of_experience: Annotated[v.OptionalNumber, Field(ge=0, le=50)] = None
+    expected_salary: Annotated[v.ExpectedSalary, Field(max_length=100)] = ""
+    notice_period: v.NoticePeriod = ""
+    degree: Annotated[v.Text, v.min_length(2), Field(max_length=200)] = ""
+    institution: Annotated[v.Text, v.min_length(2), Field(max_length=200)] = ""
+    graduation_year: Annotated[v.GraduationYear, Field(max_length=20)] = ""
+    cgpa_percentage: Annotated[v.Score, Field(max_length=40)] = ""
+    technical_skills: Annotated[v.SkillList, Field(max_length=1000)] = ""
+    soft_skills: Annotated[v.Text, Field(max_length=1000)] = ""
+    certifications: Annotated[v.Text, Field(max_length=1000)] = ""
 
 
 class EmployeeProfileReq(BaseModel):
@@ -69,16 +74,6 @@ class EmployeeProfileReq(BaseModel):
 class DocumentDecisionReq(BaseModel):
     status: str = Field(pattern="^(Approved|Rejected)$")
     rejection_comment: str = Field(default="", max_length=1000)
-
-
-def _parse_date(value: str | None):
-    if not value:
-        return None
-    try:
-        from datetime import date
-        return date.fromisoformat(value)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD.")
 
 
 def _notify(session: Session, user_id: int, title: str, message: str, event_type: str, related_id: int | None = None) -> None:
@@ -156,18 +151,30 @@ def _doc_payload(doc) -> dict:
     }
 
 
+CANDIDATE_REQUIRED = [
+    "full_name", "phone", "date_of_birth", "gender", "location", "address",
+    "current_status", "degree", "institution", "graduation_year", "technical_skills",
+]
+# Someone in work must also say where, as what, for how long, and how soon they can join.
+CANDIDATE_REQUIRED_WHEN_EMPLOYED = ["current_company", "current_role", "years_of_experience", "notice_period"]
+
+
+def _candidate_required(profile: CandidateProfile) -> list[str]:
+    if (profile.current_status or "").strip() == "Employed":
+        return CANDIDATE_REQUIRED + CANDIDATE_REQUIRED_WHEN_EMPLOYED
+    return CANDIDATE_REQUIRED
+
+
 def _candidate_payload(session: Session, profile: CandidateProfile) -> dict:
     docs = session.exec(select(CandidateDocument).where(CandidateDocument.user_id == profile.user_id)).all()
-    required = [
-        "full_name", "phone", "date_of_birth", "gender", "location", "address",
-        "current_status", "degree", "institution", "graduation_year", "technical_skills",
-    ]
-    percent, missing = _completion(profile, required, ["Resume"], docs)
+    percent, missing = _completion(profile, _candidate_required(profile), ["Resume"], docs)
     if profile.completion_percent != percent or profile.is_complete != (percent == 100):
         profile.completion_percent = percent
         profile.is_complete = percent == 100
         session.add(profile)
         session.commit()
+        # The commit expires the row, and model_dump() on an expired row returns {}; reload it first.
+        session.refresh(profile)
     data = profile.model_dump()
     if profile.date_of_birth:
         data["date_of_birth"] = profile.date_of_birth.isoformat()
@@ -189,6 +196,8 @@ def _employee_payload(session: Session, profile: EmployeeProfile) -> dict:
         profile.is_complete = percent == 100
         session.add(profile)
         session.commit()
+        # The commit expires the row, and model_dump() on an expired row returns {}; reload it first.
+        session.refresh(profile)
     data = profile.model_dump()
     data.update({
         "completion_percent": percent,
@@ -213,8 +222,6 @@ def update_candidate_profile(body: CandidateProfileReq, session: Session = Depen
     profile = _candidate_profile(session, current_user.id)
     was_complete = profile.is_complete
     data = body.model_dump(exclude_unset=True)
-    if "date_of_birth" in data:
-        data["date_of_birth"] = _parse_date(data.pop("date_of_birth", None))
     for key, value in data.items():
         setattr(profile, key, value.strip() if isinstance(value, str) else value)
     profile.updated_at = utc_now_naive()
@@ -263,16 +270,18 @@ def update_employee_profile_completion(body: EmployeeProfileReq, session: Sessio
 
 @router.post("/documents", status_code=201)
 def upload_document(
-    document_type: str,
+    document_type: str = Query(min_length=1, max_length=80),
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate", "employee")),
 ):
+    document_type = " ".join(document_type.split())
+    if not document_type or not document_type.isprintable():
+        raise v.field_error({"document_type": "Choose which document this is."})
     original_name = safe_filename(file.filename)
     content = file.file.read(MAX_DOCUMENT_BYTES + 1)
     mime_type = validate_document(content, original_name)
 
-    from datetime import date
     if current_user.role == "candidate":
         doc = CandidateDocument(
             user_id=current_user.id,
@@ -394,7 +403,6 @@ def decide_document(kind: str, document_id: int, body: DocumentDecisionReq, sess
     session.add(doc)
 
     # Generate document verification lifecycle events for employee
-    from datetime import date
     if kind == "employee" and doc.employee_id:
         if body.status == "Approved":
             evt_type = "Documents Verified"

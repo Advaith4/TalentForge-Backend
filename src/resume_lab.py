@@ -383,6 +383,8 @@ def analyze_resume(resume_text: str, target_role: str = "") -> dict[str, Any]:
         "breakdown": analysis["breakdown"],
         "sections": analysis["sections"],
         "summary_feedback": analysis.get("summary_feedback", {}),
+        # "llm": all AI; "partial": AI score with rule-based section feedback; "fallback": rule-based only.
+        "source": analysis.get("_source", "fallback"),
     }
 
 
@@ -406,7 +408,7 @@ def validate_resume_analysis(
     try:
         validated = ResumeAnalysisResult.model_validate(normalized).model_dump()
     except ValidationError as exc:
-        logger.warning("Resume analysis validation failed. Normalized payload: %s. Error: %s", normalized, exc, exc_info=True)
+        logger.warning("Resume analysis validation failed (%d errors)", len(exc.errors()))
         return _fallback_analysis(resume_text, parsed_resume, source="fallback")
 
     has_issues = any(section["issues"] for section in validated["sections"])
@@ -415,6 +417,7 @@ def validate_resume_analysis(
         if validated["score"] > 0:
             fallback["score"] = validated["score"]
             fallback["breakdown"] = validated["breakdown"]
+            fallback["_source"] = "partial"
         return fallback
 
     validated["_source"] = "llm"

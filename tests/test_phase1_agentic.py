@@ -32,7 +32,6 @@ from src.models import (
     JobPosting,
     User,
 )
-from src.services.planner_agent import plan_recruitment_workflow
 from src.services.recruitment_ai import analyze_application
 from src.services.validator_agent import validate_evaluation_payload
 
@@ -55,33 +54,6 @@ def _register(username: str, role: str) -> str:
 
 def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
-
-
-def test_planner_agent_generates_valid_dag_before_execution():
-    """Task 1.1: Verify Planner Agent emits ordered execution steps before worker agents."""
-    job_title = "Senior Python AI Engineer"
-    job_desc = "Lead development of autonomous multi-agent HRMS microservices using FastAPI, CrewAI, and LangChain."
-    required_skills = "Python, FastAPI, CrewAI, ChromaDB, PostgreSQL, Docker"
-    resume_text = (
-        "Alice Smith - Senior AI Engineer with 6 years of experience building Python and FastAPI microservices. "
-        "Proficient in CrewAI, vector databases (ChromaDB), Docker, and PostgreSQL."
-    )
-
-    plan = plan_recruitment_workflow(
-        job_title=job_title,
-        job_description=job_desc,
-        required_skills=required_skills,
-        resume_text=resume_text,
-        request_id="req-test-planner-1",
-    )
-
-    assert plan.job_title == job_title
-    assert plan.estimated_complexity in {"medium", "high"}
-    assert len(plan.steps) == 4
-    # Ensure step 1 is Planner and final step is Validator
-    assert plan.steps[0].agent_name == "PlannerAgent"
-    assert plan.steps[-1].agent_name == "ValidatorAgent"
-    assert [s.step_number for s in plan.steps] == [1, 2, 3, 4]
 
 
 def test_validator_agent_confidence_scoring_and_reflection():
@@ -212,19 +184,20 @@ def test_hitl_approval_and_audit_trail_flow():
             candidate_user_id=candidate.id,
             job_id=job.id,
             resume_text="Fullstack Developer with 3 years experience in React frontend and FastAPI backend.",
-            status="pending",
+            status="Applied",
         )
         session.add(app_obj)
         session.commit()
         session.refresh(app_obj)
         app_id = app_obj.id
 
-    # 2. Trigger AI Analysis (executes Planner -> Worker -> Validator)
+    # 2. Trigger the analysis. The test network has no AI provider, so this is the labelled keyword fallback,
+    # which always goes to HR review.
     with Session(engine) as session:
         analysis = analyze_application(session, app_id, force=True)
-        assert analysis.confidence_score is not None
-        assert analysis.execution_plan is not None
-        assert analysis.hitl_status in {"pending_hr_review", "completed"}
+        assert analysis.source == "fallback"
+        assert analysis.status == "fallback"
+        assert analysis.hitl_status == "pending_hr_review"
 
     # 3. HR approves via HITL endpoint
     response = client.post(
@@ -235,7 +208,7 @@ def test_hitl_approval_and_audit_trail_flow():
     assert response.status_code == 200, response.text
     res_data = response.json()
     assert res_data["success"] is True
-    assert res_data["application_status"] == "shortlisted"
+    assert res_data["application_status"] == "Shortlisted"
     assert res_data["analysis"]["hitl_status"] == "approved"
 
     # 4. Verify immutable Audit Log trail

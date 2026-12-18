@@ -11,6 +11,7 @@ class User(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(index=True, unique=True, max_length=50)
+    email: str | None = Field(default=None, index=True, max_length=255)
     hashed_password: str
     role: str = Field(default="candidate", max_length=20, index=True)
     target_role: str | None = Field(default=None, max_length=100)

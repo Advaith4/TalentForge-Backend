@@ -2,6 +2,8 @@ from datetime import date
 
 from sqlmodel import Session, select
 
+from src.database.parallel import read_in_parallel
+
 from src.models import (
     CandidateDocument,
     CandidateProfile,
@@ -19,19 +21,36 @@ def review_projection(session: Session):
     """
     Returns pending/overdue review queues for HR home widgets.
     """
-    # 1. Pending Profile Reviews (completed but unverified profiles)
-    cand_profiles = session.exec(
-        select(CandidateProfile)
-        .where(CandidateProfile.is_complete == True)
-    ).all()
-    emp_profiles = session.exec(
-        select(EmployeeProfile)
-        .where(EmployeeProfile.is_complete == True)
-        .where(EmployeeProfile.verification_status == "Pending Review")
-    ).all()
+    # All reads are independent, so they run at the same time (see read_in_parallel).
+    rows = read_in_parallel(
+        session,
+        candidate_profiles=lambda s: s.exec(select(CandidateProfile)).all(),
+        employee_profiles=lambda s: s.exec(select(EmployeeProfile)).all(),
+        users=lambda s: s.exec(select(User)).all(),
+        employees=lambda s: s.exec(select(Employee)).all(),
+        employee_documents=lambda s: s.exec(
+            select(EmployeeDocument).where(EmployeeDocument.verification_status == "Pending Review")
+        ).all(),
+        candidate_documents=lambda s: s.exec(
+            select(CandidateDocument).where(CandidateDocument.verification_status == "Pending Review")
+        ).all(),
+        onboarded_employee_ids=lambda s: set(s.exec(select(EmployeeOnboarding.employee_id).distinct()).all()),
+        overdue_trainings=lambda s: s.exec(
+            select(TrainingAssignment, TrainingProgram)
+            .join(TrainingProgram, TrainingProgram.id == TrainingAssignment.program_id, isouter=True)
+            .where(TrainingAssignment.status != "Completed")
+            .where(TrainingAssignment.due_date < date.today())  # noqa: DTZ011 - due dates use the server's calendar day
+        ).all(),
+    )
+    users = {u.id: u for u in rows["users"]}
+    employees = {e.id: e for e in rows["employees"]}
 
-    users = {u.id: u for u in session.exec(select(User)).all()}
-    employees = {e.id: e for e in session.exec(select(Employee)).all()}
+    # 1. Pending Profile Reviews (completed but unverified profiles)
+    cand_profiles = [cp for cp in rows["candidate_profiles"] if cp.is_complete is True]
+    emp_profiles = [
+        ep for ep in rows["employee_profiles"]
+        if ep.is_complete is True and ep.verification_status == "Pending Review"
+    ]
 
     pending_profiles = []
     for cp in cand_profiles:
@@ -57,14 +76,8 @@ def review_projection(session: Session):
         })
 
     # 2. Pending Document Verifications
-    emp_docs = session.exec(
-        select(EmployeeDocument)
-        .where(EmployeeDocument.verification_status == "Pending Review")
-    ).all()
-    cand_docs = session.exec(
-        select(CandidateDocument)
-        .where(CandidateDocument.verification_status == "Pending Review")
-    ).all()
+    emp_docs = rows["employee_documents"]
+    cand_docs = rows["candidate_documents"]
 
     pending_docs = []
     for d in cand_docs:
@@ -91,8 +104,7 @@ def review_projection(session: Session):
         })
 
     # 3. Pending Onboarding Assignments
-    all_plans = session.exec(select(EmployeeOnboarding)).all()
-    has_any_plan_ids = {p.employee_id for p in all_plans}
+    has_any_plan_ids = rows["onboarded_employee_ids"]
 
     pending_onboarding = []
     for emp in employees.values():
@@ -108,23 +120,10 @@ def review_projection(session: Session):
             })
 
     # 4. Overdue Training Assignments
-    overdue_trainings = session.exec(
-        select(TrainingAssignment)
-        .where(TrainingAssignment.status != "Completed")
-        .where(TrainingAssignment.due_date < date.today())  # noqa: DTZ011 - due dates use the server's calendar day
-    ).all()
-
-    program_ids = {assignment.program_id for assignment in overdue_trainings}
-    programs = {
-        program.id: program
-        for program in session.exec(select(TrainingProgram).where(TrainingProgram.id.in_(program_ids))).all()
-    } if program_ids else {}
-
     overdue_training_list = []
-    for ta in overdue_trainings:
+    for ta, prog in rows["overdue_trainings"]:
         emp = employees.get(ta.employee_id)
         user = users.get(emp.user_id) if emp else None
-        prog = programs.get(ta.program_id)
         overdue_training_list.append({
             "id": ta.id,
             "employee_id": ta.employee_id,
@@ -136,10 +135,7 @@ def review_projection(session: Session):
         })
 
     # 5. Incomplete Candidate Profiles
-    incomplete_cands = session.exec(
-        select(CandidateProfile)
-        .where(CandidateProfile.is_complete == False)
-    ).all()
+    incomplete_cands = [cp for cp in rows["candidate_profiles"] if cp.is_complete is False]
     incomplete_candidate_list = []
     for cp in incomplete_cands:
         user = users.get(cp.user_id)
@@ -152,10 +148,7 @@ def review_projection(session: Session):
         })
 
     # 6. Incomplete Employee Profiles
-    incomplete_emps = session.exec(
-        select(EmployeeProfile)
-        .where(EmployeeProfile.is_complete == False)
-    ).all()
+    incomplete_emps = [ep for ep in rows["employee_profiles"] if ep.is_complete is False]
     incomplete_employee_list = []
     for ep in incomplete_emps:
         user = users.get(ep.user_id)

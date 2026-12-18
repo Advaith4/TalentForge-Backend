@@ -98,7 +98,7 @@ def test_first_answer_does_not_complete_interview(monkeypatch):
     job_res = client.post(
         "/api/jobs",
         headers=hr_headers,
-        json={"title": "FastAPI Developer", "description": "Build high-throughput APIs."},
+        json={"title": "FastAPI Developer", "description": "Build high-throughput APIs.", "department": "Engineering"},
     )
     assert job_res.status_code == 201
     job_id = job_res.json()["id"]
@@ -308,7 +308,7 @@ def test_start_interview_for_application_and_violations(monkeypatch):
     job_res = client.post(
         "/api/jobs",
         headers=hr_headers,
-        json={"title": "FastAPI Developer", "description": "Build high-throughput APIs."},
+        json={"title": "FastAPI Developer", "description": "Build high-throughput APIs.", "department": "Engineering"},
     )
     assert job_res.status_code == 201
     job_id = job_res.json()["id"]
