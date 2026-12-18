@@ -17,7 +17,7 @@ def create_resume_optimizer():
             "You never invent metrics, tools, employers, responsibilities, or outcomes. "
             "When proof is missing, you ask the candidate for verified evidence instead of writing fake achievements."
         ),
-        verbose=True,
+        verbose=False,  # True prints full prompts (resumes, answers) to the logs
         allow_delegation=False,
         llm=llm
     )
@@ -32,7 +32,7 @@ def create_resume_rewriter():
             "You preserve the original meaning and never add metrics, technologies, responsibilities, or outcomes "
             "that are not already supported by the candidate's resume."
         ),
-        verbose=True,
+        verbose=False,  # True prints full prompts (resumes, answers) to the logs
         allow_delegation=False,
         llm=llm
     )

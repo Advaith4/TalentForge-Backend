@@ -546,11 +546,10 @@ def calculate_benchmarking(
             "relative_strength_areas": []
         }
 
-    sorted_scores = sorted(candidate_scores.values(), reverse=True)
-    rank = sorted_scores.index(current_score) + 1
-    
-    # Calculate percentile based on scores less than or equal to current score
-    below_or_equal = sum(1 for val in candidate_scores.values() if val <= current_score)
+    # Rank by the candidate's best score, which is what candidate_scores holds; their current session may be lower.
+    best_score = candidate_scores[current_uid]
+    rank = 1 + sum(1 for val in candidate_scores.values() if val > best_score)
+    below_or_equal = sum(1 for val in candidate_scores.values() if val <= best_score)
     percentile = round((below_or_equal / total_candidates) * 100, 1)
 
     return {
@@ -558,7 +557,8 @@ def calculate_benchmarking(
         "ranking": rank,
         "total_candidates": total_candidates,
         "insufficient_data": False,
-        "relative_strength_areas": ["Problem Solving", "Domain Knowledge"]
+        # Not computed yet. This used to be the same two areas for every candidate, which was misleading.
+        "relative_strength_areas": []
     }
 
 def save_hiring_intelligence_results(

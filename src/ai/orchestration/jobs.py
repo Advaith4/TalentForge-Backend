@@ -1,6 +1,5 @@
 import logging
 import re
-import time
 import uuid
 
 from crewai import Crew
@@ -288,35 +287,6 @@ def _validate_and_score_jobs(jobs: list[dict], all_real_jobs: list[dict], profil
 
     verified.sort(key=lambda j: (j["match_score"], len(j.get("matched_skills", []))), reverse=True)
     return _select_diverse_jobs(verified, limit=len(verified), max_per_title_family=2)
-
-
-def run_with_retries(func, *args):
-    """Exponential backoff for rate-limited LLM APIs."""
-    last_exc = None
-    for attempt in range(4):
-        try:
-            return func(*args)
-        except Exception as exc:
-            last_exc = exc
-            err = str(exc).lower()
-            if "rate limit" in err or "429" in err or "decommission" in err:
-                match = re.search(r"try again in ([0-9.]+)s", err)
-                delay = float(match.group(1)) + 2.0 if match else 20 * (attempt + 1)
-                logger.warning(
-                    "Rate limit hit in %s. Retrying in %.1fs... (attempt %d/4)",
-                    func.__name__,
-                    delay,
-                    attempt + 1,
-                )
-                time.sleep(delay)
-            else:
-                raise
-    logger.error(
-        "%s failed after 4 retries. Last error: %s",
-        func.__name__,
-        last_exc,
-    )
-    raise last_exc
 
 
 def run_job_crew(resume_content: str, prefs: dict = None) -> dict:

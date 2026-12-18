@@ -47,17 +47,23 @@ def analyze_credibility(
     messages = _safe_load_json(interview_session.messages, [])
     avg_score = interview_session.avg_score
 
-    resume = session_db.exec(
-        select(Resume).where(Resume.user_id == interview_session.user_id)
-    ).first()
-    resume_text = resume.raw_text if resume else ""
-
-    application = session_db.exec(
-        select(CandidateApplication).where(
-            CandidateApplication.candidate_user_id == interview_session.user_id
-        )
-    ).first()
+    # Check the interview against the application it was for; a candidate may have applied to several jobs.
+    application = session_db.get(CandidateApplication, interview_session.application_id) \
+        if interview_session.application_id else None
+    if application is None:
+        application = session_db.exec(
+            select(CandidateApplication)
+            .where(CandidateApplication.candidate_user_id == interview_session.user_id)
+            .order_by(CandidateApplication.id.desc())
+        ).first()
     job = session_db.get(JobPosting, application.job_id) if application else None
+
+    resume_text = (application.resume_text or "") if application else ""
+    if not resume_text:
+        resume = session_db.exec(
+            select(Resume).where(Resume.user_id == interview_session.user_id).order_by(Resume.id.desc())
+        ).first()
+        resume_text = resume.raw_text if resume else ""
 
     resume_score = _estimate_resume_score(resume_text, messages, job)
 
@@ -108,6 +114,8 @@ def _run_ai_credibility(
     from crewai import Crew
     from crewai import Task as CrewTask
 
+    from src.services.llm_router import get_llm
+
     claims = _extract_claims(resume_text)
     qa_pairs = _extract_qa_pairs(messages)
     scores_summary = _summarize_scores(qa_pairs)
@@ -153,6 +161,7 @@ Return ONLY valid JSON with this exact structure:
         role="Credibility Analyst",
         goal="Compare resume claims against interview evidence objectively",
         backstory="Expert hiring analyst who evaluates whether candidates demonstrated their claimed skills during interviews.",
+        llm=get_llm(temperature=0.1),
         verbose=False,
         allow_delegation=False,
     )

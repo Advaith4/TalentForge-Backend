@@ -2,7 +2,8 @@ import concurrent.futures
 import logging
 
 from .interview import run_interview_crew
-from .jobs import run_job_crew, run_with_retries
+from .jobs import run_job_crew
+from .runtime import run_with_retries
 from .resume import run_resume_crew
 
 logger = logging.getLogger(__name__)

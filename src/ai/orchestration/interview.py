@@ -19,8 +19,7 @@ from tasks.interview_task import (
     create_interview_task,
 )
 
-from .jobs import run_with_retries
-from .runtime import extract_json
+from .runtime import extract_json, run_with_retries
 
 logger = logging.getLogger(__name__)
 

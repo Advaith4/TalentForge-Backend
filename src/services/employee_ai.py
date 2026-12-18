@@ -57,12 +57,14 @@ def answer_hr_question(question: str) -> dict[str, str]:
 
 def _run_ai_skill_gap(employee: Employee, role_expectations: str) -> dict[str, Any]:
     from crewai import Agent, Crew, Task
-    # Router monkey-patch will inject the key automatically, no manual check needed
+
+    from src.services.llm_router import get_llm
 
     agent = Agent(
         role="TalentForge Employee Development Analyst",
         goal="Compare employee skills with role expectations and produce practical development guidance.",
         backstory="You are an HR development analyst who gives concise, grounded upskilling recommendations.",
+        llm=get_llm(temperature=0.2),
         verbose=False,
         allow_delegation=False,
     )

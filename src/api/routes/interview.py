@@ -23,6 +23,7 @@ from fastapi import (
     HTTPException,
     UploadFile,
 )
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
@@ -1305,7 +1306,9 @@ async def transcribe_audio(
             duration_seconds,
             cache_key,
         )
-        metadata = transcribe_audio_metadata(
+        # Transcription is a blocking network call; run it off the event loop so other requests keep flowing.
+        metadata = await run_in_threadpool(
+            transcribe_audio_metadata,
             tmp_path,
             mime_type=audio_file.content_type,
             client_duration_seconds=duration_seconds,

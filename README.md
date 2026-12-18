@@ -452,15 +452,15 @@ DATABASE_URL=postgresql://user:password@host:5432/talentforge
 SECRET_KEY=generate-a-secure-random-32-character-secret-key
 DEBUG=false
 
-# LLM & AI Engine (Groq LLaMA 3.1 & Whisper)
+# AI models: Groq (chat and Whisper transcription) and NVIDIA NIM (backup chat models).
+# Models come from one shared list in src/services/llm_router.py; AI_MODELS overrides it.
 GROQ_API_KEY=gsk_your_groq_api_key_here
-MODEL_NAME=llama-3.1-8b-instant
+NVIDIA_NIM_API_KEY=nvapi-your_nvidia_key_here
 
 # Vector RAG Configuration
 RAG_CHROMA_PATH=data/chroma
 RAG_EMBEDDING_PROVIDER=hash
 RAG_ANSWER_PROVIDER=llm
-RAG_ANSWER_MODEL=llama-3.1-8b-instant
 RAG_MAX_CONTEXT_CHARS=6000
 
 # Production PostgreSQL / Supabase (Optional)
