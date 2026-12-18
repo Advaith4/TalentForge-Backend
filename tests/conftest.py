@@ -1,18 +1,25 @@
 import os
-from uuid import uuid4
 
 import psycopg2
 import pytest
 
+from sqlalchemy.engine import make_url
+
 os.environ["AUTH_THROTTLE_ENABLED"] = "false"
+os.environ["SECRET_KEY"] = "test-secret-key-for-talentforge"
 os.environ["PGSSLMODE"] = "disable"
 pg_test_url = os.getenv("TEST_DATABASE_URL") or os.getenv("POSTGRES_TEST_URL")
-if pg_test_url:
-    os.environ["DATABASE_URL"] = pg_test_url
-    os.environ["PGSSLMODE"] = os.getenv("PGSSLMODE", "disable")
-else:
-    # Default to isolated SQLite DB for testing if PostgreSQL is not configured
-    os.environ["DATABASE_URL"] = f"sqlite:///data/test_{uuid4().hex}.db"
+if not pg_test_url:
+    raise pytest.UsageError(
+        "Set TEST_DATABASE_URL to a throwaway PostgreSQL database. "
+        "Start one with: docker compose --profile test up -d postgres-test"
+    )
+# The session start drops every table, so refuse anything that is not clearly a test database.
+if "test" not in (make_url(pg_test_url).database or ""):
+    raise pytest.UsageError("TEST_DATABASE_URL must name a database whose name contains 'test'.")
+os.environ["DATABASE_URL"] = pg_test_url
+# Tests build their tables with create_all instead of Alembic.
+os.environ["DATABASE_SCHEMA_MODE"] = "legacy"
 
 
 def pytest_sessionstart(session):
