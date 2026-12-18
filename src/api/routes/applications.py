@@ -26,6 +26,7 @@ from src.models import (
     JobPosting,
     User,
 )
+from src.services.email_service import send_application_confirmation
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
 from src.services.recruitment import scope
 from src.services.recruitment.hire import hire_candidate
@@ -92,6 +93,13 @@ async def apply_to_job(
     # Run AI analysis in the background — don't make the candidate wait for the LLM
     app_id = application.id
     background_tasks.add_task(_run_analysis_background, app_id)
+    if current_user.email:
+        background_tasks.add_task(
+            send_application_confirmation,
+            current_user.email,
+            current_user.username,
+            job.title,
+        )
 
     return {
         "success": True,

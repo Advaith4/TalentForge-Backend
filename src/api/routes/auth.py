@@ -31,6 +31,7 @@ class RegisterReq(BaseModel):
 
     username: str = Field(min_length=3, max_length=50)
     password: str = Field(min_length=6, max_length=128)
+    email: str | None = Field(default=None, max_length=255)
 
 
 class LoginReq(BaseModel):
@@ -45,6 +46,7 @@ class AuthResponse(BaseModel):
     token_type: str = "bearer"
     user_id: int
     username: str
+    email: str | None = None
     role: str
     has_resume: bool
 
@@ -54,6 +56,7 @@ def auth_response(user: User, resume_available: bool) -> AuthResponse:
         access_token=create_access_token(user.id, user.username, user.role),
         user_id=user.id,
         username=user.username,
+        email=user.email,
         role=user.role,
         has_resume=resume_available,
     )
@@ -63,7 +66,7 @@ def auth_response(user: User, resume_available: bool) -> AuthResponse:
 def register(req: RegisterReq, request: Request, session: Annotated[Session, Depends(get_session)]):
     if settings.AUTH_THROTTLE_ENABLED:
         registration_throttle.check(client_host(request))
-    user = register_candidate(session, req.username, req.password)
+    user = register_candidate(session, req.username, req.password, email=req.email)
     if user is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
 

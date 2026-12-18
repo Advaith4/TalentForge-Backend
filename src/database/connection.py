@@ -79,6 +79,7 @@ def create_db_and_tables() -> None:
         SQLModel.metadata.create_all(engine)
     _ensure_user_role_column()
     _ensure_user_active_column()
+    _ensure_user_email_column()
     _ensure_application_ai_analysis_table()
     _ensure_resume_lab_columns()
     _ensure_interview_context_columns()
@@ -136,6 +137,21 @@ def _ensure_postgres_user_active_column() -> None:
         for statement in statements:
             session.exec(text(statement))
         session.commit()
+
+
+def _ensure_user_email_column() -> None:
+    """Lightweight migration for user email address."""
+    try:
+        statements = [
+            "ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255)",
+            "CREATE INDEX IF NOT EXISTS ix_users_email ON users (email)",
+        ]
+        with Session(engine) as session:
+            for statement in statements:
+                session.exec(text(statement))
+            session.commit()
+    except Exception as exc:
+        logger.warning("User email column migration skipped: %s", exc)
 
 
 def _ensure_application_ai_analysis_table() -> None:

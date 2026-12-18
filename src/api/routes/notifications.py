@@ -76,9 +76,11 @@ def mark_notification_read(
     return _notif_payload(notif)
 
 
+import json
 from pydantic import BaseModel, Field
 from src.api.dependencies import require_roles
 from src.models import AuditLog
+from src.services.email_service import EmailDeliveryError, send_email
 from src.tools.email_tool import EmailDraftInput, email_draft_tool
 
 
@@ -122,13 +124,30 @@ def dispatch_approved_email(
     if not body.approved:
         raise HTTPException(status_code=400, detail="Cannot dispatch email without explicit HR approval confirmation.")
 
+    try:
+        result = send_email(
+            to=body.recipient_email,
+            subject=body.subject,
+            text_body=body.body,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except EmailDeliveryError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
     # Record audit log
     audit_entry = AuditLog(
         user_id=current_user.id,
         action="EMAIL_DISPATCHED",
         resource_type="email_draft",
         resource_id=None,
-        details=f'{{"draft_id": "{body.draft_id}", "recipient": "{body.recipient_email}", "subject": "{body.subject}"}}',
+        details=json.dumps({
+            "draft_id": body.draft_id,
+            "recipient": body.recipient_email,
+            "subject": body.subject,
+            "provider": result.get("provider"),
+            "provider_message_id": result.get("id"),
+        }),
         request_id=None,
     )
     session.add(audit_entry)
@@ -138,6 +157,8 @@ def dispatch_approved_email(
         "success": True,
         "message": f"Email successfully dispatched to {body.recipient_email}",
         "draft_id": body.draft_id,
-        "status": "dispatched",
+        "status": result.get("status", "dispatched"),
+        "provider": result.get("provider"),
+        "provider_message_id": result.get("id"),
     }
 

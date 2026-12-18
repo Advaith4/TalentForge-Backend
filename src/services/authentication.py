@@ -10,11 +10,22 @@ def _find_user(session: Session, username: str) -> User | None:
     return session.exec(select(User).where(User.username == username)).first()
 
 
-def register_candidate(session: Session, username: str, password: str) -> User | None:
+def register_candidate(
+    session: Session,
+    username: str,
+    password: str,
+    email: str | None = None,
+) -> User | None:
     if _find_user(session, username):
         return None
 
-    user = User(username=username, hashed_password=hash_password(password), role="candidate")
+    clean_email = email.strip().lower() if email and email.strip() else None
+    user = User(
+        username=username,
+        email=clean_email,
+        hashed_password=hash_password(password),
+        role="candidate",
+    )
     session.add(user)
     session.commit()
     session.refresh(user)

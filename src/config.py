@@ -42,6 +42,10 @@ class Settings(BaseSettings):
         "http://localhost:8000",
         "http://127.0.0.1:8000",
     ]
+    # --- Email (Resend / Console) ---
+    EMAIL_PROVIDER: Literal["console", "resend"] = "console"
+    RESEND_API_KEY: str = ""
+    EMAIL_FROM: str = "TalentForge AI <onboarding@resend.dev>"
     # --- DB pool tuning (override via env) ---
     DB_POOL_SIZE: int = 5
     DB_MAX_OVERFLOW: int = 5
