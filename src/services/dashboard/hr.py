@@ -1,14 +1,18 @@
 from sqlmodel import Session, select
 
+from src.database.parallel import read_in_parallel
+
 from src.models import (
+    ApplicationAIAnalysis,
     CandidateApplication,
+    InterviewSession,
     InterviewIntelligenceReport,
     JobPosting,
     User,
 )
 from src.services.recruitment_ai import analysis_payload
 
-from .applications import application_details, job_payload
+from .applications import job_payload
 
 
 def hr_projection(session: Session):
@@ -16,37 +20,46 @@ def hr_projection(session: Session):
     Single endpoint that returns jobs + applications + candidates together.
     Replaces 3 separate API calls with 5 optimised batch queries.
     """
-    # ── 1. Jobs ───────────────────────────────────────────────────────────────
-    jobs = session.exec(select(JobPosting).order_by(JobPosting.created_at.desc())).all()
-
-    # ── 2. Applications ───────────────────────────────────────────────────────
-    applications = session.exec(
-        select(CandidateApplication).order_by(CandidateApplication.application_date.desc())
-    ).all()
-
-    # Batch-load application details, candidates and reports.
-    cand_ids = list({a.candidate_user_id for a in applications if a.candidate_user_id})
-    app_ids = [a.id for a in applications]
+    # Related rows are selected through subqueries rather than lists of ids, so no read waits for another and
+    # all of them run at the same time (see read_in_parallel).
+    application_ids = select(CandidateApplication.id)
+    rows = read_in_parallel(
+        session,
+        jobs=lambda s: s.exec(select(JobPosting).order_by(JobPosting.created_at.desc())).all(),
+        applications=lambda s: s.exec(
+            select(CandidateApplication).order_by(CandidateApplication.application_date.desc())
+        ).all(),
+        applicants=lambda s: s.exec(
+            select(User).where(User.id.in_(select(CandidateApplication.candidate_user_id)))
+        ).all(),
+        analyses=lambda s: s.exec(
+            select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id.in_(application_ids))
+        ).all(),
+        interviews=lambda s: s.exec(
+            select(InterviewSession)
+            .where(InterviewSession.application_id.in_(application_ids))
+            .order_by(InterviewSession.created_at.desc())
+        ).all(),
+        reports=lambda s: s.exec(
+            select(InterviewIntelligenceReport).where(InterviewIntelligenceReport.application_id.in_(application_ids))
+        ).all(),
+        candidates=lambda s: s.exec(
+            select(User).where(User.role == "candidate").order_by(User.created_at.desc())
+        ).all(),
+    )
+    jobs = rows["jobs"]
+    applications = rows["applications"]
+    all_candidates = rows["candidates"]
 
     jobs_by_id: dict[int, JobPosting] = {j.id: j for j in jobs}
-    users_by_id: dict[int, User] = {}
-    analyses_by_app, sessions_by_app = application_details(session, app_ids)
-    reports_by_app: dict[int, InterviewIntelligenceReport] = {}
-
-    if cand_ids:
-        users_by_id = {
-            user.id: user for user in session.exec(select(User).where(User.id.in_(cand_ids))).all()
-        }
-    if app_ids:
-        for report in session.exec(
-            select(InterviewIntelligenceReport).where(InterviewIntelligenceReport.application_id.in_(app_ids))
-        ).all():
-            reports_by_app[report.application_id] = report
-
-    # ── 4. Candidates list ────────────────────────────────────────────────────
-    all_candidates = session.exec(
-        select(User).where(User.role == "candidate").order_by(User.created_at.desc())
-    ).all()
+    users_by_id: dict[int, User] = {user.id: user for user in rows["applicants"]}
+    analyses_by_app = {analysis.application_id: analysis for analysis in rows["analyses"]}
+    sessions_by_app: dict[int, InterviewSession] = {}
+    for interview in rows["interviews"]:  # newest first, so the first one seen is the latest
+        sessions_by_app.setdefault(interview.application_id, interview)
+    reports_by_app: dict[int, InterviewIntelligenceReport] = {
+        report.application_id: report for report in rows["reports"]
+    }
 
     # ── Build payloads ────────────────────────────────────────────────────────
     apps_payload = []
