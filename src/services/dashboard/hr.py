@@ -93,6 +93,8 @@ def hr_projection(session: Session):
             "department": job.department if job else "",
             "application_date": app.application_date.isoformat() if app.application_date else None,
             "status": app.status,
+            "version": app.version,
+            "stage_changed_at": app.stage_changed_at.isoformat() if app.stage_changed_at else None,
             "ai_analysis": analysis_payload(analysis) if analysis else None,
             "interview_analysis": interview_analysis,
         })

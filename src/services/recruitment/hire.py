@@ -25,6 +25,7 @@ from src.resume_lab import parse_resume
 from src.services.recruitment_ai import application_payload
 from src.shared.time import utc_now_naive
 
+from .pipeline import HIRED, move_stage
 from .schemas import HireApplicationReq
 
 
@@ -47,7 +48,7 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
 
     candidate.role = "employee"
     candidate.target_role = req.designation.strip() or job.title
-    application.status = "Hired"
+    move_stage(session, application, HIRED, actor_user_id=hired_by, source="hire", job_title=job.title)
 
     # Retrieve candidate profile and documents
     candidate_profile = session.exec(select(CandidateProfile).where(CandidateProfile.user_id == candidate.id)).first()

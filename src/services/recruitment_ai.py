@@ -243,6 +243,8 @@ def application_payload(session: Session, application: CandidateApplication, inc
         "department": job.department if job else "",
         "application_date": application.application_date.isoformat() if application.application_date else None,
         "status": application.status,
+        "version": application.version,
+        "stage_changed_at": application.stage_changed_at.isoformat() if application.stage_changed_at else None,
         "ai_analysis": analysis_payload(analysis) if analysis else None,
         "interview_status": interview.status if interview else "pending",
         "interview_score": interview.avg_score if interview else None,

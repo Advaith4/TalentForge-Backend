@@ -212,7 +212,7 @@ def test_hitl_approval_and_audit_trail_flow():
             candidate_user_id=candidate.id,
             job_id=job.id,
             resume_text="Fullstack Developer with 3 years experience in React frontend and FastAPI backend.",
-            status="pending",
+            status="Applied",
         )
         session.add(app_obj)
         session.commit()
@@ -235,7 +235,7 @@ def test_hitl_approval_and_audit_trail_flow():
     assert response.status_code == 200, response.text
     res_data = response.json()
     assert res_data["success"] is True
-    assert res_data["application_status"] == "shortlisted"
+    assert res_data["application_status"] == "Shortlisted"
     assert res_data["analysis"]["hitl_status"] == "approved"
 
     # 4. Verify immutable Audit Log trail

@@ -73,7 +73,7 @@ def intelligence_advance_candidate(
 ):
     if current_user.role not in ("hr", "admin"):
         raise HTTPException(status_code=403, detail="HR admin access required")
-    return commands.intelligence_advance_candidate(session_id, db)
+    return commands.intelligence_advance_candidate(session_id, db, current_user.id)
 
 
 @router.post("/intelligence/{session_id}/reject")
@@ -84,7 +84,7 @@ def intelligence_reject_candidate(
 ):
     if current_user.role not in ("hr", "admin"):
         raise HTTPException(status_code=403, detail="HR admin access required")
-    return commands.intelligence_reject_candidate(session_id, db)
+    return commands.intelligence_reject_candidate(session_id, db, current_user.id)
 
 
 @router.get("/intelligence/top-candidates")

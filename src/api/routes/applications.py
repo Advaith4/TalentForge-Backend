@@ -28,7 +28,8 @@ from src.models import (
 )
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
 from src.services.recruitment.hire import hire_candidate
-from src.services.recruitment.schemas import HireApplicationReq
+from src.services.recruitment.pipeline import REJECTED, SHORTLISTED, HIRED, move_stage, record_application
+from src.services.recruitment.schemas import HireApplicationReq, StageChangeReq
 from src.services.recruitment_ai import (
     analysis_payload,
     analyze_application,
@@ -81,6 +82,8 @@ async def apply_to_job(
         status="Applied",
     )
     session.add(application)
+    session.flush()
+    record_application(session, application, actor_user_id=current_user.id)
     session.commit()
     session.refresh(application)
 
@@ -156,6 +159,30 @@ def reanalyze_application(
         raise HTTPException(status_code=404, detail="Application not found")
     analyze_application(session, application_id, force=True)
     return {"success": True, "application": application_payload(session, application)}
+
+
+@router.post("/{application_id}/stage")
+def change_application_stage(
+    application_id: int,
+    body: StageChangeReq,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("hr")),
+):
+    """Move an application to another pipeline stage, as dragging its card on the board does."""
+    application = session.get(CandidateApplication, application_id)
+    if not application:
+        raise HTTPException(status_code=404, detail="Application not found")
+    job = session.get(JobPosting, application.job_id)
+    move_stage(session, application, body.to_stage, actor_user_id=current_user.id, reason=body.reason,
+               expected_version=body.version, job_title=job.title if job else None)
+    session.commit()
+    session.refresh(application)
+    return {
+        "id": application.id,
+        "status": application.status,
+        "version": application.version,
+        "stage_changed_at": application.stage_changed_at.isoformat() if application.stage_changed_at else None,
+    }
 
 
 @router.post("/{application_id}/hire", status_code=201)
@@ -327,19 +354,25 @@ def submit_hitl_decision(
     if body.new_score is not None:
         analysis.fit_score = body.new_score
 
+    next_stage = None
     if body.decision == "approve":
         analysis.hitl_status = "approved"
         if analysis.fit_score >= 60:
-            application.status = "shortlisted"
+            next_stage = SHORTLISTED
     elif body.decision == "reject":
         analysis.hitl_status = "rejected"
-        application.status = "rejected"
+        next_stage = REJECTED
     elif body.decision == "modify":
         analysis.hitl_status = "modified"
         if body.notes:
             analysis.observations = f"Manual HR Override: {body.notes}"
         if analysis.fit_score >= 60:
-            application.status = "shortlisted"
+            next_stage = SHORTLISTED
+    # The review is still recorded for a hired candidate, but it no longer moves them.
+    if next_stage and application.status != HIRED:
+        job = session.get(JobPosting, application.job_id)
+        move_stage(session, application, next_stage, actor_user_id=current_user.id, source="ai_review",
+                   reason=body.notes or "Rejected in AI review", job_title=job.title if job else None)
 
     analysis.hitl_reviewed_by = current_user.id
     analysis.hitl_reviewed_at = utc_now_naive()
