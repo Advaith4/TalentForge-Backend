@@ -33,7 +33,9 @@ from .profiles import (
     EmployeeProfile,
 )
 from .recruitment import (
+    APPLICATION_STAGES,
     ApplicationAIAnalysis,
+    ApplicationStageEvent,
     CandidateApplication,
     JobApplication,
     JobPosting,
@@ -54,13 +56,15 @@ from .workforce import (
 )
 
 USER_ROLES = {"candidate", "employee", "hr", "manager", "admin"}
-APPLICATION_STATUSES = {"Applied", "Under Review", "Shortlisted", "Selected", "Rejected", "Hired"}
+APPLICATION_STATUSES = set(APPLICATION_STAGES)
 JOB_STATUSES = {"OPEN", "CLOSED", "ARCHIVED"}
 LEAVE_STATUSES = {"Pending", "Approved", "Rejected"}
 INTERVIEW_STATUSES = {"pending", "active", "completed", "analyzing", "analyzed", "cancelled", "failed"}
 
 __all__ = [
+    "APPLICATION_STAGES",
     "ApplicationAIAnalysis",
+    "ApplicationStageEvent",
     "AttendanceRecord",
     "AuditLog",
     "CandidateApplication",
