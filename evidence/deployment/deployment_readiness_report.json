@@ -13,14 +13,14 @@
     "readiness": "/ready (HTTP 200 DB/Chroma ping, 503 degraded fallback)"
   },
   "orchestration": {
-    "compose_file": "docker-compose.yml",
+    "compose_file": "../docker-compose.yml",
     "persistence_volumes": [
-      "./data:/app/data",
-      "./evidence:/app/evidence"
+      "./backend/data:/app/data",
+      "./backend/evidence:/app/evidence"
     ],
     "profiles": [
       "default",
-      "postgres"
+      "test"
     ]
   }
 }

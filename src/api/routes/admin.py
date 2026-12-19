@@ -7,11 +7,11 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
+from src.config import settings
 from src.core.llmops_metrics import LLMOpsMetricsAggregator
 from src.database.connection import get_session
 from src.shared.pagination import build_paginated_response, paginate_query
-from src.models import USER_ROLES, User
-from src.models import USER_ROLES, CompanyDocument, User
+from src.models import USER_ROLES, CompanyDocument, TenantMembership, User
 from src.services.rag.chroma_service import ChromaService
 from src.services.rag.embedding_service import EmbeddingService
 from src.services.rag.ingestion_service import IngestionService
@@ -73,29 +73,47 @@ def list_users(
     _current_user: User = Depends(admin_required)
 ):
     stmt = select(User).order_by(User.id.asc())
+    tenant_id = None
+    if settings.TENANT_ISOLATION_MODE == "enforced":
+        tenant_id = session.info["tenant_context"].tenant_id
+        stmt = stmt.join(TenantMembership, TenantMembership.user_id == User.id).where(
+            TenantMembership.tenant_id == tenant_id,
+        )
     if search and search.strip():
         stmt = stmt.where(User.username.ilike(f"%{search.strip()}%"))
     if role and role.lower() != "all":
-        stmt = stmt.where(User.role == role)
+        if tenant_id is None:
+            stmt = stmt.where(User.role == role)
+        else:
+            roles = ("tenant_owner", "tenant_admin") if role.lower() == "admin" else (role.lower(),)
+            stmt = stmt.where(TenantMembership.role.in_(roles))
     if page is not None:
         users, total = paginate_query(session, stmt, page, page_size)
     else:
         users = session.exec(stmt).all()
         total = len(users)
-    items = [
-        UserOut(
-            id=u.id,
-            username=u.username,
-            role=u.role,
-            is_active=getattr(u, "is_active", True),
-            location=u.location,
-            experience=u.experience
-        )
-        for u in users
-    ]
+    memberships = {}
+    if tenant_id is not None and users:
+        memberships = {membership.user_id: membership for membership in session.exec(
+            select(TenantMembership).where(
+                TenantMembership.tenant_id == tenant_id,
+                TenantMembership.user_id.in_([user.id for user in users]),
+            ),
+        )}
+    items = [_user_payload(user, memberships.get(user.id)) for user in users]
     if page is not None:
         return build_paginated_response(items, total, page, page_size)
     return items
+
+
+def _user_payload(user: User, membership: TenantMembership | None = None) -> UserOut:
+    role = membership.role if membership else user.role
+    return UserOut(
+        id=user.id, username=user.username,
+        role="admin" if role in {"tenant_owner", "tenant_admin"} else role,
+        is_active=user.is_active and (membership is None or membership.status == "active"),
+        location=user.location, experience=user.experience,
+    )
 
 @router.put("/users/{user_id}", response_model=UserOut)
 def update_user(
@@ -110,6 +128,26 @@ def update_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    if settings.TENANT_ISOLATION_MODE == "enforced":
+        tenant_id = session.info["tenant_context"].tenant_id
+        membership = session.exec(select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant_id, TenantMembership.user_id == user_id,
+        )).one_or_none()
+        if membership is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        if membership.role == "tenant_owner":
+            raise HTTPException(status_code=403, detail="Owner membership cannot be changed here")
+        if req.role is not None:
+            role = req.role.lower()
+            if role not in USER_ROLES:
+                raise HTTPException(status_code=400, detail="Invalid role")
+            membership.role = "tenant_admin" if role == "admin" else role
+        if req.is_active is not None:
+            membership.status = "active" if req.is_active else "disabled"
+        session.add(membership)
+        session.commit()
+        return _user_payload(user, membership)
+
     if req.role is not None:
         if req.role.lower() not in USER_ROLES:
             raise HTTPException(status_code=400, detail=f"Invalid role. Must be one of {USER_ROLES}")
@@ -121,14 +159,7 @@ def update_user(
     session.add(user)
     session.commit()
     session.refresh(user)
-    return UserOut(
-        id=user.id,
-        username=user.username,
-        role=user.role,
-        is_active=getattr(user, "is_active", True),
-        location=user.location,
-        experience=user.experience
-    )
+    return _user_payload(user)
 
 # --- Policy Routes ---
 POLICIES_DIR = Path("data/company_docs/policies")

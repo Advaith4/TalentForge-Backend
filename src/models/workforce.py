@@ -2,16 +2,17 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
-class Employee(SQLModel, table=True):
+class Employee(TenantScoped, table=True):
     """Employee profile created after a candidate is hired."""
     __tablename__ = "employees"
 
     id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="users.id", index=True, unique=True)
-    employee_code: str = Field(index=True, unique=True, max_length=40)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    employee_code: str = Field(index=True, max_length=40)
     department: str = Field(default="", max_length=120)
     designation: str = Field(default="", max_length=120)
     salary: float | None = None
@@ -34,7 +35,7 @@ class Employee(SQLModel, table=True):
     years_of_experience: float | None = None
 
 
-class AttendanceRecord(SQLModel, table=True):
+class AttendanceRecord(TenantScoped, table=True):
     """Daily employee attendance check-in/check-out record."""
     __tablename__ = "attendance_records"
 
@@ -49,7 +50,7 @@ class AttendanceRecord(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class LeaveRequest(SQLModel, table=True):
+class LeaveRequest(TenantScoped, table=True):
     """Employee leave request with HR/manager decision state."""
     __tablename__ = "leave_requests"
 
@@ -67,7 +68,7 @@ class LeaveRequest(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class SkillGapAnalysis(SQLModel, table=True):
+class SkillGapAnalysis(TenantScoped, table=True):
     """Latest employee skill gap analysis against role expectations."""
     __tablename__ = "skill_gap_analyses"
 
@@ -85,10 +86,10 @@ class SkillGapAnalysis(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class Department(SQLModel, table=True):
+class Department(TenantScoped, table=True):
     __tablename__ = "departments"
     id: int | None = Field(default=None, primary_key=True)
-    name: str = Field(max_length=120, unique=True)
+    name: str = Field(max_length=120)
     description: str = Field(default="", max_length=500)
     head_user_id: int | None = Field(default=None, foreign_key="users.id")
     is_active: bool = Field(default=True)
@@ -96,7 +97,7 @@ class Department(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class Designation(SQLModel, table=True):
+class Designation(TenantScoped, table=True):
     __tablename__ = "designations"
     id: int | None = Field(default=None, primary_key=True)
     name: str = Field(max_length=120)
@@ -108,7 +109,7 @@ class Designation(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class EmployeeLifecycleEvent(SQLModel, table=True):
+class EmployeeLifecycleEvent(TenantScoped, table=True):
     __tablename__ = "employee_lifecycle_events"
     id: int | None = Field(default=None, primary_key=True)
     employee_id: int = Field(foreign_key="employees.id", index=True)
@@ -119,7 +120,7 @@ class EmployeeLifecycleEvent(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class EmployeeTicket(SQLModel, table=True):
+class EmployeeTicket(TenantScoped, table=True):
     __tablename__ = "employee_tickets"
     id: int | None = Field(default=None, primary_key=True)
     employee_id: int = Field(foreign_key="employees.id", index=True)
@@ -135,7 +136,7 @@ class EmployeeTicket(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class SalaryHistory(SQLModel, table=True):
+class SalaryHistory(TenantScoped, table=True):
     __tablename__ = "salary_history"
     id: int | None = Field(default=None, primary_key=True)
     employee_id: int = Field(foreign_key="employees.id", index=True)
@@ -148,7 +149,7 @@ class SalaryHistory(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class PromotionHistory(SQLModel, table=True):
+class PromotionHistory(TenantScoped, table=True):
     __tablename__ = "promotion_history"
     id: int | None = Field(default=None, primary_key=True)
     employee_id: int = Field(foreign_key="employees.id", index=True)
@@ -160,7 +161,7 @@ class PromotionHistory(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class IncrementHistory(SQLModel, table=True):
+class IncrementHistory(TenantScoped, table=True):
     __tablename__ = "increment_history"
     id: int | None = Field(default=None, primary_key=True)
     employee_id: int = Field(foreign_key="employees.id", index=True)

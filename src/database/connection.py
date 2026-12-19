@@ -1,10 +1,17 @@
 import logging
 import time
+from contextlib import contextmanager
 
 from sqlalchemy import event, exc
 from sqlmodel import Session, SQLModel, create_engine, text
 
 from src.config import settings
+from src.core.tenancy import TenantContext, current_tenant
+from src.database.default_tenant_v1 import INSTALL_STATEMENTS
+from src.database.tenant_partition_v1 import TENANT_TABLES, WRITE_TENANT_FUNCTION, partition_statements
+from src.database.tenant_relationships_v1 import relationship_constraints
+from src.database.tenant_sessions import TenantSession, bind_tenant
+from src.database.tenant_keys import install_tenant_keys
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +47,7 @@ _connect_args = {
 engine = create_engine(
     _db_url,
     echo=settings.SQL_ECHO,
+    hide_parameters=True,
     connect_args=_connect_args,
     # Keep more connections open so requests don't wait for Supabase handshakes
     # Use conservative defaults to avoid exceeding hosted DB pool limits (Supabase pgbouncer)
@@ -75,6 +83,8 @@ def _ping_if_idle(dbapi_connection, connection_record, connection_proxy):
 def create_db_and_tables() -> None:
     import src.models  # noqa: F401
 
+    with engine.begin() as connection:
+        connection.exec_driver_sql(WRITE_TENANT_FUNCTION)
     if settings.AUTO_CREATE_DB_SCHEMA:
         SQLModel.metadata.create_all(engine)
     _ensure_user_role_column()
@@ -98,6 +108,34 @@ def create_db_and_tables() -> None:
     _ensure_human_evaluations_table()
     _ensure_llmops_traces_table()
     _ensure_pgvector_rag_table()
+    with engine.begin() as connection:
+        for statement in INSTALL_STATEMENTS:
+            connection.exec_driver_sql(statement)
+        connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS deletion_due_at timestamp")
+        connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS access_generation integer NOT NULL DEFAULT 0")
+        connection.exec_driver_sql("ALTER TABLE public.candidate_applications ADD COLUMN IF NOT EXISTS withdrawn_at timestamp")
+        partitioned = set(connection.exec_driver_sql("""
+            SELECT table_name FROM information_schema.columns
+            WHERE table_schema = 'public' AND column_name = 'tenant_id'
+        """).scalars())
+        for table in sorted(set(TENANT_TABLES) - partitioned):
+            for statement in partition_statements(table):
+                connection.exec_driver_sql(statement)
+        existing_constraints = set(connection.exec_driver_sql("""
+            SELECT c.relname, con.conname FROM pg_constraint con
+            JOIN pg_class c ON c.oid = con.conrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public'
+        """).all())
+        for table, name, definition in relationship_constraints():
+            if (table, name) not in existing_constraints:
+                connection.exec_driver_sql(f"ALTER TABLE public.{table} ADD CONSTRAINT {name} {definition}")
+        vector_key = connection.exec_driver_sql("""
+            SELECT pg_get_constraintdef(oid) FROM pg_constraint
+            WHERE conrelid = 'public.rag_chunks'::regclass AND contype = 'p'
+        """).scalar_one()
+        if not vector_key.startswith("PRIMARY KEY (tenant_id,"):
+            for statement in install_tenant_keys():
+                connection.exec_driver_sql(statement)
 
 
 def _ensure_user_role_column() -> None:
@@ -584,8 +622,44 @@ def _ensure_postgres_profile_completion_tables() -> None:
 
 
 def get_session():
-    with Session(engine) as session:
+    with TenantSession(engine) as session:
         yield session
+
+
+@contextmanager
+def tenant_session(context: TenantContext | None = None, *, inherit_context: bool = True):
+    with TenantSession(engine) as session:
+        if context is None and inherit_context:
+            context = current_tenant.get()
+        if context is not None:
+            bind_tenant(session, context)
+        elif settings.TENANT_ISOLATION_MODE == "compatibility":
+            session.info["legacy_system"] = True
+        token = current_tenant.set(context)
+        try:
+            yield session
+        finally:
+            current_tenant.reset(token)
+
+
+@contextmanager
+def tenant_vector_connection():
+    context = current_tenant.get()
+    if context is None and settings.TENANT_ISOLATION_MODE == "enforced":
+        raise PermissionError("Tenant context is required for vector storage")
+    with engine.begin() as connection:
+        if context is None:
+            tenant_id = connection.execute(text("""
+                SELECT id FROM public.tenants WHERE slug = 'default' AND status = 'active'
+            """)).scalar_one()
+        else:
+            tenant_id = context.tenant_id
+        connection.execute(text("""
+            SELECT set_config('app.tenant_id', :tid, true),
+                   set_config('app.user_id', :uid, true), set_config('app.role', :role, true)
+        """), {"tid": str(tenant_id), "uid": str(context.user.id) if context else "",
+               "role": context.role if context else ""})
+        yield connection, tenant_id
 
 
 def _ensure_profile_prepopulated_column() -> None:
@@ -603,6 +677,12 @@ def _ensure_job_status_column() -> None:
     try:
         with Session(engine) as session:
             session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'OPEN'"))
+            session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE"))
+            session.exec(text("""
+                ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS public_id varchar(36)
+                    NOT NULL DEFAULT gen_random_uuid()::text
+            """))
+            session.exec(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_job_postings_public_id ON job_postings (public_id)"))
             session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
             session.commit()
     except Exception as exc:

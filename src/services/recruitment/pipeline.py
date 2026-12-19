@@ -7,9 +7,10 @@ caller (such as hiring) can save the stage together with its own changes.
 import json
 
 from fastapi import HTTPException
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from src.models import APPLICATION_STAGES, ApplicationStageEvent, AuditLog, CandidateApplication, HRNotification
+from src.models import APPLICATION_STAGES, ApplicationStageEvent, AuditLog, CandidateApplication, HRNotification, InterviewSession
+from src.services.interview_status import INTERVIEW_STATUS_ACTIVE, INTERVIEW_STATUS_CANCELLED
 from src.shared.time import utc_now_naive
 
 APPLIED, UNDER_REVIEW, SHORTLISTED, SELECTED, HIRED, REJECTED = APPLICATION_STAGES
@@ -63,6 +64,8 @@ def move_stage(
     a manual move isn't allowed or a rejection has no reason.
     """
     target = canonical_stage(to_stage)
+    if application.withdrawn_at is not None:
+        raise HTTPException(status_code=409, detail="This application has been withdrawn.")
     current = canonical_stage(application.status) if application.status else APPLIED
     if expected_version is not None and expected_version != application.version:
         raise HTTPException(status_code=409, detail="This application was changed by someone else. Reload and try again.")
@@ -109,4 +112,32 @@ def record_application(session: Session, application: CandidateApplication, *, a
     session.add(ApplicationStageEvent(
         application_id=application.id, from_stage=None, to_stage=canonical_stage(application.status),
         actor_user_id=actor_user_id, source="application", created_at=application.stage_changed_at,
+    ))
+
+
+def withdraw_application(session: Session, application_id: int, actor_user_id: int) -> None:
+    application = session.exec(select(CandidateApplication).where(
+        CandidateApplication.id == application_id,
+        CandidateApplication.candidate_user_id == actor_user_id,
+    ).with_for_update()).one_or_none()
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    if application.withdrawn_at is not None:
+        return
+    if application.status == HIRED:
+        raise HTTPException(status_code=409, detail="A completed hire cannot be withdrawn.")
+    application.withdrawn_at = utc_now_naive()
+    application.version += 1
+    session.add(application)
+    for interview in session.exec(select(InterviewSession).where(
+        InterviewSession.application_id == application_id,
+        InterviewSession.status == INTERVIEW_STATUS_ACTIVE,
+    )):
+        interview.status = INTERVIEW_STATUS_CANCELLED
+        interview.cancellation_reason = "Application withdrawn"
+        interview.updated_at = application.withdrawn_at
+        session.add(interview)
+    session.add(AuditLog(
+        user_id=actor_user_id, action="APPLICATION_WITHDRAWN", resource_type="application",
+        resource_id=application_id,
     ))

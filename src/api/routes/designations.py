@@ -1,6 +1,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
@@ -39,6 +40,21 @@ def _desig_payload(desig: Designation, session: Session) -> dict:
         "created_at": desig.created_at.isoformat(),
     }
 
+
+def _save_designation(session: Session, desig: Designation) -> dict:
+    if desig.department_id is not None and session.get(Department, desig.department_id) is None:
+        raise HTTPException(status_code=404, detail="Department not found")
+    session.add(desig)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        if getattr(getattr(error.orig, "diag", None), "constraint_name", None) == "ux_designations_tenant_name":
+            raise HTTPException(status_code=409, detail="A designation with this name already exists") from error
+        raise
+    session.refresh(desig)
+    return _desig_payload(desig, session)
+
 @router.get("")
 def list_designations(
     department_id: int | None = None,
@@ -58,10 +74,7 @@ def create_designation(
     current_user: User = Depends(require_roles("hr"))
 ):
     desig = Designation(**body.model_dump())
-    session.add(desig)
-    session.commit()
-    session.refresh(desig)
-    return _desig_payload(desig, session)
+    return _save_designation(session, desig)
 
 @router.put("/{desig_id}")
 def update_designation(
@@ -76,10 +89,7 @@ def update_designation(
     for k, v in body.model_dump(exclude_none=True).items():
         setattr(desig, k, v)
     desig.updated_at = utc_now_naive()
-    session.add(desig)
-    session.commit()
-    session.refresh(desig)
-    return _desig_payload(desig, session)
+    return _save_designation(session, desig)
 
 @router.delete("/{desig_id}")
 def archive_designation(

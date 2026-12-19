@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import Request, Response
-from sqlmodel import Session
 from starlette.middleware.base import BaseHTTPMiddleware
+from src.config import settings
+from src.core.tenancy import TenantContext, current_tenant
 
 logger = logging.getLogger("talentforge.audit")
 
@@ -22,9 +23,9 @@ EVIDENCE_LOGS_DIR = Path("evidence/logs")
 AUDIT_LOG_FILE = EVIDENCE_LOGS_DIR / "audit_trace.jsonl"
 
 
-def _persist_audit_log_to_db(entry: dict[str, Any]) -> None:
+def _persist_audit_log_to_db(entry: dict[str, Any], context: TenantContext | None) -> None:
     """Persist a structured audit entry to the database llmops_traces table."""
-    from src.database.connection import engine
+    from src.database.connection import tenant_session
     from src.models import LLMOpsTrace
 
     row = LLMOpsTrace(
@@ -39,7 +40,7 @@ def _persist_audit_log_to_db(entry: dict[str, Any]) -> None:
         status=str(entry.get("status") or "SUCCESS"),
         details_json=json.dumps(entry.get("details") or {}),
     )
-    with Session(engine) as session:
+    with tenant_session(context) as session:
         session.add(row)
         session.commit()
 
@@ -54,6 +55,7 @@ def log_agent_execution(
     output_tokens: int = 0,
     status: str = "SUCCESS",
     details: dict[str, Any] | None = None,
+    tenant: TenantContext | None = None,
 ) -> dict[str, Any]:
     """
     Standardized logger for Agent and Tool executions.
@@ -72,10 +74,14 @@ def log_agent_execution(
         "details": details or {},
     }
 
-    try:
-        _persist_audit_log_to_db(entry)
-    except Exception as exc:
-        logger.warning("Failed to persist audit log to database: %s", exc)
+    context = tenant or current_tenant.get()
+    if context is not None:
+        entry["tenant_id"] = context.tenant_id
+    if context is not None or settings.TENANT_ISOLATION_MODE == "compatibility":
+        try:
+            _persist_audit_log_to_db(entry, context)
+        except Exception as exc:
+            logger.warning("Failed to persist audit log to database: %s", exc)
 
     if os.getenv("AUDIT_LOG_TO_FILE", "").strip().lower() in {"1", "true", "yes"}:
         try:
@@ -107,16 +113,19 @@ class RequestTracingMiddleware(BaseHTTPMiddleware):
 
         # Offload DB audit write so API latency is unaffected
         if request.url.path.startswith("/api/"):
+            route = request.scope.get("route")
+            route_template = getattr(route, "path_format", "/api/{unmatched}")
             asyncio.create_task(
                 asyncio.to_thread(
                     log_agent_execution,
                     request_id=request_id,
                     user_id=getattr(request.state, "user_id", None),
                     agent="HttpGateway",
-                    tool=f"{request.method} {request.url.path}",
+                    tool=f"{request.method} {route_template}",
                     latency_ms=latency_ms,
                     status=f"HTTP_{response.status_code}",
                     details={"status_code": response.status_code},
+                    tenant=getattr(request.state, "tenant_context", None),
                 )
             )
 

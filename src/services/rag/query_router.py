@@ -5,9 +5,9 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
-from sqlmodel import Session, select
+from sqlmodel import select
 
-from src.database.connection import engine
+from src.database.connection import tenant_session
 from src.models import (
     ApplicationAIAnalysis,
     AttendanceRecord,
@@ -147,7 +147,7 @@ class QueryRouter:
         return QueryRoute(mode="rag")
 
     def _build_hr_metrics_context(self) -> str:
-        with Session(engine) as session:
+        with tenant_session() as session:
             jobs = session.exec(select(JobPosting)).all()
             applications = session.exec(select(CandidateApplication)).all()
             interviews = session.exec(select(InterviewSession)).all()
@@ -173,7 +173,7 @@ class QueryRouter:
 
     def _build_hr_decision_context(self, query: str) -> str:
         role_terms = self._query_terms(query)
-        with Session(engine) as session:
+        with tenant_session() as session:
             jobs = session.exec(select(JobPosting)).all()
             applications = session.exec(select(CandidateApplication)).all()
             analyses = {item.application_id: item for item in session.exec(select(ApplicationAIAnalysis)).all()}
@@ -224,7 +224,7 @@ class QueryRouter:
         return "\n".join(lines)
 
     def _build_candidate_context(self, user: User) -> str:
-        with Session(engine) as session:
+        with tenant_session() as session:
             applications = session.exec(
                 select(CandidateApplication).where(CandidateApplication.candidate_user_id == user.id)
             ).all()
@@ -262,7 +262,7 @@ class QueryRouter:
         return "\n".join(lines)
 
     def _build_employee_context(self, user: User) -> str:
-        with Session(engine) as session:
+        with tenant_session() as session:
             employee = session.exec(select(Employee).where(Employee.user_id == user.id)).first()
             if not employee:
                 return "SOURCE: Database\nTYPE: Employee live personal data\nNo employee profile record found for this user."

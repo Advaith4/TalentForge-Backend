@@ -6,6 +6,8 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 
+from src.core.tenant_ai_credentials import configured_tenant_credentials
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,10 +51,7 @@ class HashEmbeddingProvider(EmbeddingProvider):
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):
     def __init__(self, model: str = "text-embedding-3-small"):
-        from openai import OpenAI
-
         self.model = model
-        self.client = OpenAI()
         self._dimension = 1536
 
     @property
@@ -60,7 +59,18 @@ class OpenAIEmbeddingProvider(EmbeddingProvider):
         return self._dimension
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
-        response = self.client.embeddings.create(model=self.model, input=texts)
+        from openai import OpenAI
+
+        scoped = configured_tenant_credentials()
+        if scoped is not None:
+            keys = scoped[1].get("openai", [])
+            if not keys:
+                raise RuntimeError("The tenant has no OpenAI embedding credential")
+            options = {"api_key": keys[0].get_secret_value()}
+        else:
+            options = {}
+        with OpenAI(**options) as client:
+            response = client.embeddings.create(model=self.model, input=texts)
         return [item.embedding for item in response.data]
 
 
@@ -82,7 +92,7 @@ class EmbeddingService:
 def build_embedding_provider() -> EmbeddingProvider:
     provider = os.getenv("RAG_EMBEDDING_PROVIDER", "hash").strip().lower()
     if provider == "openai":
-        if not os.getenv("OPENAI_API_KEY"):
+        if configured_tenant_credentials() is None and not os.getenv("OPENAI_API_KEY"):
             logger.warning("RAG_EMBEDDING_PROVIDER=openai but OPENAI_API_KEY is missing; using hash embeddings")
             return HashEmbeddingProvider()
         return OpenAIEmbeddingProvider(os.getenv("RAG_OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"))

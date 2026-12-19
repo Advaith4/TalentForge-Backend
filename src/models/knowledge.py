@@ -2,10 +2,11 @@ from datetime import datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
-class CompanyDocument(SQLModel, table=True):
+class CompanyDocument(TenantScoped, table=True):
     __tablename__ = "company_documents"
     id: int | None = Field(default=None, primary_key=True)
     category: str = Field(max_length=50)  # "policies", "onboarding", "training"
@@ -16,7 +17,7 @@ class CompanyDocument(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class LLMOpsTrace(SQLModel, table=True):
+class LLMOpsTrace(TenantScoped, table=True):
     """Persisted agent, tool, and HTTP gateway telemetry trace in the database."""
     __tablename__ = "llmops_traces"
 

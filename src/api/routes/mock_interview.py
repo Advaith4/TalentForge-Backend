@@ -8,6 +8,7 @@ from sqlmodel import Session, select
 
 from src.ai.orchestration.interview import run_interview_answer, run_interview_start
 from src.api.dependencies import ai_rate_limit, get_current_user
+from src.services.interview_state_cache import interview_state_cache
 from src.database.connection import get_session
 from src.models import MockInterviewSession, Resume, User
 from src.resume_lab import analyze_resume, dumps_json, load_json_field, parse_resume
@@ -25,7 +26,6 @@ from src.services.interview_core import (
     _normalize_training_mode,
     _phase_index,
     _phase_meta,
-    _sessions,
     _update_coach_memory,
 )
 from src.shared.time import utc_now_naive
@@ -184,7 +184,7 @@ def start_mock_interview(
     db.commit()
     db.refresh(db_session)
 
-    _sessions[session_token] = {
+    state = {
         "role": role,
         "difficulty": req.difficulty,
         "weak_areas": weak_areas,
@@ -200,7 +200,8 @@ def start_mock_interview(
         "interviewer_persona": interviewer_persona,
         "personalization_context": context,
     }
-    _update_coach_memory(db, current_user.id, _sessions[session_token])
+    interview_state_cache.put(db_session, state)
+    _update_coach_memory(db, current_user.id, state)
     persona_profile = INTERVIEWER_PERSONAS.get(interviewer_persona, INTERVIEWER_PERSONAS["balanced"])
     session_intro = (
         f"This mock interview simulates a {persona_profile.get('label', 'Balanced')} interviewer. "
@@ -231,13 +232,13 @@ def submit_mock_answer(
     db: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    state = _sessions.get(req.session_id)
+    rec = db.exec(select(MockInterviewSession).where(MockInterviewSession.session_token == req.session_id)).first()
+    if not rec or rec.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Session not found or unauthorized.")
+    if rec.status != "active":
+        raise HTTPException(status_code=400, detail="This mock interview session is no longer active.")
+    state = interview_state_cache.get(rec)
     if not state:
-        rec = db.exec(select(MockInterviewSession).where(MockInterviewSession.session_token == req.session_id)).first()
-        if not rec or rec.user_id != current_user.id:
-            raise HTTPException(status_code=404, detail="Session not found or unauthorized.")
-        if rec.status != "active":
-            raise HTTPException(status_code=400, detail="This mock interview session is no longer active.")
         # Rebuild state from DB
         context = json.loads(rec.personalization_context) if rec.personalization_context else {}
         msgs = json.loads(rec.messages) if rec.messages else []
@@ -271,7 +272,6 @@ def submit_mock_answer(
             "interviewer_persona": _normalize_persona(rec.interviewer_persona),
             "personalization_context": context,
         }
-        _sessions[req.session_id] = state
 
     if not req.answer.strip():
         raise HTTPException(status_code=400, detail="Answer cannot be empty.")
@@ -408,6 +408,7 @@ def submit_mock_answer(
             rec.avg_score = sum(state["scores"]) / len(state["scores"])
         db.add(rec)
         db.commit()
+        interview_state_cache.put(rec, state)
 
     total_questions = 10
     answers_so_far = len(state["answers"])
@@ -478,8 +479,7 @@ def complete_mock_interview(
     db.add(rec)
     db.commit()
     
-    if session_id in _sessions:
-        del _sessions[session_id]
+    interview_state_cache.discard(rec)
         
     return {
         "status": "completed",

@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException
 from sqlmodel import Session, select
 
+from src.config import settings
 from src.models import (
     CandidateApplication,
     CandidateDocument,
@@ -21,9 +22,11 @@ from src.models import (
     JobPosting,
     OnboardingTask,
     OnboardingTemplate,
+    TenantMembership,
     User,
 )
 from src.resume_lab import parse_resume
+from src.services.document_storage import document_bytes
 from src.services.recruitment_ai import application_payload
 from src.services.workforce import departments as dept_service
 from src.shared.time import utc_now_naive
@@ -51,12 +54,27 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
     skills = ", ".join(parsed.get("skills", [])) or job.required_skills or ""
     now = utc_now_naive()
 
-    candidate.role = "employee"
-    candidate.target_role = req.designation.strip() or job.title
-    move_stage(session, application, HIRED, actor_user_id=hired_by, source="hire", job_title=job.title)
-
-    # Retrieve candidate profile and documents
+    # Read shared records while the application still grants consent.
     candidate_profile = session.exec(select(CandidateProfile).where(CandidateProfile.user_id == candidate.id)).first()
+    cand_docs = session.exec(select(CandidateDocument).where(CandidateDocument.user_id == candidate.id)).all()
+    if settings.TENANT_ISOLATION_MODE == "enforced":
+        membership = session.exec(select(TenantMembership).where(
+            TenantMembership.tenant_id == application.tenant_id, TenantMembership.user_id == candidate.id,
+        )).one_or_none()
+        if membership is None:
+            membership = TenantMembership(tenant_id=application.tenant_id, user_id=candidate.id, role="employee")
+        elif membership.status != "active":
+            raise HTTPException(status_code=409, detail="The candidate's tenant membership is inactive.")
+        elif membership.role not in ("candidate", "employee"):
+            # Hiring must never demote existing staff; change staff roles in organization settings.
+            raise HTTPException(status_code=409, detail="The candidate is already a staff member of this organization.")
+        else:
+            membership.role = "employee"
+        session.add(membership)
+    else:
+        candidate.role = "employee"
+        candidate.target_role = req.designation.strip() or job.title
+    move_stage(session, application, HIRED, actor_user_id=hired_by, source="hire", job_title=job.title)
 
     if req.department_id is not None or req.department.strip():
         dept = dept_service.resolve(session, req.department_id, req.department)
@@ -138,7 +156,6 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
     session.add(joined_event)
 
     # Migrate candidate documents to employee documents without duplicating file
-    cand_docs = session.exec(select(CandidateDocument).where(CandidateDocument.user_id == candidate.id)).all()
     for c_doc in cand_docs:
         existing_emp_doc = session.exec(
             select(EmployeeDocument)
@@ -151,7 +168,8 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
                 employee_id=employee.id,
                 document_type=c_doc.document_type,
                 original_filename=c_doc.original_filename,
-                stored_path=c_doc.stored_path,
+                file_data=document_bytes(c_doc),
+                mime_type=c_doc.mime_type,
                 verification_status=c_doc.verification_status,
                 rejection_comment=c_doc.rejection_comment,
                 uploaded_at=c_doc.uploaded_at,

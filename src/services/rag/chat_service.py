@@ -162,7 +162,11 @@ class RAGChatService:
         )
         matching = [c for c in ranked if sum(1 for term in query_terms if term in c.lower()) > 0]
         selected = matching[:3] if matching else ranked[:3]
-        return "\n".join(selected) if any("\n" in s for s in selected) else " ".join(selected)
+        answer = "\n".join(selected) if any("\n" in s for s in selected) else " ".join(selected)
+        heading = "Hybrid hiring decision context"
+        if f"TYPE: {heading}" in clean_ctx and heading not in answer:
+            return f"{heading}\n{answer}"
+        return answer
 
     def _trim_context(self, context: str) -> str:
         if len(context) <= self.max_context_chars:

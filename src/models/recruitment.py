@@ -1,8 +1,10 @@
 from datetime import datetime
+from uuid import uuid4
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, text
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
@@ -22,7 +24,7 @@ class Resume(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class JobApplication(SQLModel, table=True):
+class JobApplication(TenantScoped, table=True):
     """Tracked job with AI-tailored resume bullets."""
     __tablename__ = "job_applications"
 
@@ -36,11 +38,13 @@ class JobApplication(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class JobPosting(SQLModel, table=True):
+class JobPosting(TenantScoped, table=True):
     """Internal HR-created job opening for TalentForge AI."""
     __tablename__ = "job_postings"
 
     id: int | None = Field(default=None, primary_key=True)
+    public_id: str = Field(default_factory=lambda: str(uuid4()), max_length=36, unique=True, index=True,
+                          sa_column_kwargs={"server_default": text("gen_random_uuid()::text")})
     title: str = Field(max_length=200)
     description: str
     required_skills: str = Field(default="")
@@ -53,6 +57,7 @@ class JobPosting(SQLModel, table=True):
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
     status: str = Field(default="OPEN", max_length=20, index=True)
+    is_public: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     created_at: datetime = Field(default_factory=utc_now_naive)
     created_by: int = Field(foreign_key="users.id", index=True)
 
@@ -61,7 +66,7 @@ class JobPosting(SQLModel, table=True):
 APPLICATION_STAGES = ("Applied", "Under Review", "Shortlisted", "Selected", "Hired", "Rejected")
 
 
-class CandidateApplication(SQLModel, table=True):
+class CandidateApplication(TenantScoped, table=True):
     """Candidate application with parsed resume text.
 
     Change `status` only through services/recruitment/pipeline.move_stage, which records the history.
@@ -81,11 +86,12 @@ class CandidateApplication(SQLModel, table=True):
     application_date: datetime = Field(default_factory=utc_now_naive)
     status: str = Field(default="Applied", max_length=30, index=True)
     stage_changed_at: datetime | None = Field(default=None)
+    withdrawn_at: datetime | None = None
     # Raised on every stage change, so two people moving the same card can't silently overwrite each other.
     version: int = Field(default=1, sa_column_kwargs={"server_default": "1"})
 
 
-class ApplicationStageEvent(SQLModel, table=True):
+class ApplicationStageEvent(TenantScoped, table=True):
     """One stage change of an application: the pipeline's history and audit trail."""
     __tablename__ = "application_stage_events"
 
@@ -101,7 +107,7 @@ class ApplicationStageEvent(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive, index=True)
 
 
-class ApplicationAIAnalysis(SQLModel, table=True):
+class ApplicationAIAnalysis(TenantScoped, table=True):
     """AI recruitment intelligence output for a candidate application."""
     __tablename__ = "application_ai_analyses"
 

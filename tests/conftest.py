@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.engine import make_url
 
 os.environ["AUTH_THROTTLE_ENABLED"] = "false"
+os.environ["REDIS_URL"] = ""
 os.environ["SECRET_KEY"] = "test-secret-key-for-talentforge"
 os.environ["PGSSLMODE"] = "disable"
 # The test network has no AI providers: guard checks use their built-in rules only.
@@ -40,11 +41,10 @@ def pytest_sessionstart(session):
         conn.close()
         session.config._pg_available = True
         print("[conftest] PostgreSQL test database reset: talentforge_test")
-    except Exception as e:
-        print(
-            "[conftest] PostgreSQL test database unavailable; skipping schema reset. "
-            f"Integration tests requiring DB will fail. Error: {type(e).__name__}"
-        )
+    except psycopg2.Error as error:
+        raise pytest.UsageError(
+            f"Could not initialize the disposable PostgreSQL test database ({type(error).__name__})."
+        ) from None
 
 
 def pytest_configure(config):

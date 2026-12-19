@@ -1,5 +1,4 @@
 from datetime import date
-from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
 
@@ -10,6 +9,7 @@ from sqlmodel import Session, select
 
 from src.api.dependencies import get_current_user, require_roles
 from src.database.connection import get_session
+from src.services.document_storage import legacy_document_path
 from src.shared.pagination import paginate_sequence
 from src.models import (
     CandidateDocument,
@@ -349,8 +349,9 @@ def download_document(kind: str, document_id: int, session: Session = Depends(ge
     if doc.file_data:
         headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}"}
         return Response(content=doc.file_data, media_type=doc.mime_type, headers=headers)
-    if doc.stored_path and Path(doc.stored_path).is_file():
-        return FileResponse(doc.stored_path, filename=filename)
+    stored_file = legacy_document_path(doc)
+    if stored_file is not None:
+        return FileResponse(stored_file, filename=filename, media_type=doc.mime_type)
     raise HTTPException(status_code=404, detail="Stored file is missing.")
 
 
@@ -392,10 +393,14 @@ def list_review_documents(
 
 @router.put("/documents/{kind}/{document_id}/decision")
 def decide_document(kind: str, document_id: int, body: DocumentDecisionReq, session: Session = Depends(get_session), current_user: User = Depends(require_roles("hr"))):
-    model = CandidateDocument if kind == "candidate" else EmployeeDocument
+    model = {"candidate": CandidateDocument, "employee": EmployeeDocument}.get(kind)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
     doc = session.get(model, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if kind == "candidate":
+        raise HTTPException(status_code=403, detail="Candidate documents are read-only for staff.")
     doc.verification_status = body.status
     doc.rejection_comment = body.rejection_comment.strip() if body.status == "Rejected" else ""
     doc.reviewed_at = utc_now_naive()

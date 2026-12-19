@@ -30,6 +30,7 @@ from sqlmodel import Session, select
 from src.ai.output import evaluation_or_heuristic
 from src.api.dependencies import ai_rate_limit, get_current_user
 from src.api.routes.interview_intelligence import router as intelligence_router
+from src.services.interview_state_cache import interview_state_cache
 from src.database.connection import get_session
 from src.models import (
     CandidateApplication,
@@ -75,7 +76,6 @@ from src.services.interview_core import (
     _question_mix_for_mode,
     _safe_json_load,
     _save_session_state,
-    _sessions,
     _state_from_record,
     _update_coach_memory,
 )
@@ -387,7 +387,7 @@ def _enqueue_hiring_intelligence_if_needed(
     db.add(rec)
     db.commit()
     from src.services.hiring_intelligence import compile_hiring_intelligence
-    background_tasks.add_task(compile_hiring_intelligence, rec.id)
+    background_tasks.add_task(compile_hiring_intelligence, rec.id, db.info["tenant_context"])
     context = _safe_json_load(rec.personalization_context, {})
     phase = context.get("current_phase") if isinstance(context, dict) else None
     _log_interview_event("report_generation", rec.id, phase, None, status=rec.status)
@@ -412,6 +412,8 @@ def start_interview(
             raise HTTPException(status_code=404, detail="Application not found.")
         if app.candidate_user_id != current_user.id:
             raise HTTPException(status_code=403, detail="Unauthorized access to this application.")
+        if app.withdrawn_at is not None:
+            raise HTTPException(status_code=409, detail="This application has been withdrawn.")
 
         existing_session = db.exec(
             select(InterviewSession)
@@ -427,10 +429,10 @@ def start_interview(
         ).first()
     if existing_session:
         if existing_session.status == INTERVIEW_STATUS_ACTIVE:
-            state = _sessions.get(existing_session.session_token)
+            state = interview_state_cache.get(existing_session)
             if state is None:
                 state = _state_from_record(existing_session)
-                _sessions[existing_session.session_token] = state
+                interview_state_cache.put(existing_session, state)
             
             msgs = json.loads(existing_session.messages) if existing_session.messages else []
             last_ai = next((m for m in reversed(msgs) if m.get("role") == "ai"), None)
@@ -549,7 +551,7 @@ def start_interview(
     db.commit()
     db.refresh(db_session)
 
-    _sessions[session_token] = {
+    state = {
         "role": role,
         "difficulty": req.difficulty,
         "weak_areas": context["weak_areas"],
@@ -565,7 +567,8 @@ def start_interview(
         "interviewer_persona": interviewer_persona,
         "personalization_context": context,
     }
-    _update_coach_memory(db, current_user.id, _sessions[session_token])
+    interview_state_cache.put(db_session, state)
+    _update_coach_memory(db, current_user.id, state)
     persona_profile = INTERVIEWER_PERSONAS.get(interviewer_persona, INTERVIEWER_PERSONAS["balanced"])
     session_intro = (
         f"This proctored interview simulates a {persona_profile.get('label', 'Balanced')} interviewer under {first_msg.get('pressure_level', persona_profile.get('pressure', 'medium'))} pressure. "
@@ -649,8 +652,7 @@ def record_proctoring_violation(
         rec.cancellation_reason = f"Proctoring violation limit exceeded (3). Last violation: {req.detail}"
         cancelled = True
         
-        if rec.session_token in _sessions:
-            del _sessions[rec.session_token]
+        interview_state_cache.discard(rec)
 
         try:
             job_title = rec.role or "Software Engineer"
@@ -720,13 +722,12 @@ def _submit_answer_impl(
     if rec is None or rec.user_id != current_user.id:
         raise HTTPException(status_code=400, detail="Invalid session ID. Please start a new interview.")
     if rec.status != INTERVIEW_STATUS_ACTIVE:
-        state = _ensure_live_state(_sessions.get(req.session_id) or _state_from_record(rec))
+        state = _ensure_live_state(interview_state_cache.get(rec) or _state_from_record(rec))
         return _latest_live_response_from_state(state, status=rec.status, duplicate=True)
 
-    state = _sessions.get(req.session_id)
+    state = interview_state_cache.get(rec)
     if state is None:
         state = _ensure_live_state(_state_from_record(rec))
-        _sessions[req.session_id] = state
     else:
         state = _ensure_live_state(state)
     if state.get("user_id") is not None and state.get("user_id") != current_user.id:
@@ -1011,7 +1012,7 @@ def _submit_answer_impl(
     memory = _update_coach_memory(db, current_user.id, state, score)
     context["coach_memory"] = _memory_snapshot(memory)
     _save_session_state(db, req.session_id, state, avg)
-    _sessions[req.session_id] = state
+    interview_state_cache.put(rec, state)
     if interview_complete:
         rec = db.exec(select(InterviewSession).where(InterviewSession.session_token == req.session_id)).first()
         if rec:
@@ -1213,8 +1214,7 @@ def delete_session(
         raise HTTPException(status_code=404, detail="Session not found.")
 
     # Remove from memory if active
-    if rec.session_token in _sessions:
-        del _sessions[rec.session_token]
+    interview_state_cache.discard(rec)
 
     db.delete(rec)
     db.commit()
@@ -1377,8 +1377,7 @@ def abandon_interview(
     db.add(rec)
     db.commit()
 
-    if session_id in _sessions:
-        del _sessions[session_id]
+    interview_state_cache.discard(rec)
 
     return {"status": "cancelled", "message": "Interview abandoned."}
 
@@ -1418,8 +1417,7 @@ def complete_interview(
 
     _enqueue_hiring_intelligence_if_needed(db, background_tasks, rec)
 
-    if session_id in _sessions:
-        del _sessions[session_id]
+    interview_state_cache.discard(rec)
 
     _log_perf("interview_manual_completion", completion_started, start_time=completion_start_iso, session_id=rec.id)
     return {"status": INTERVIEW_STATUS_ANALYZING, "avg_score": rec.avg_score, "db_id": rec.id}

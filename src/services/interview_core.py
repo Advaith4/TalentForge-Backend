@@ -32,9 +32,6 @@ from src.shared.time import utc_now_naive
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/interview", tags=["interview"])
 
-# In-memory state for active sessions (fast access during live interview)
-_sessions: dict[str, dict[str, Any]] = {}
-
 INTERVIEW_PHASES: list[dict[str, Any]] = [dict(phase) for phase in INTERVIEW_PHASES_V2]
 PHASE_SEQUENCE = list(PHASE_SEQUENCE_V2)
 PHASE_TURN_TARGETS = dict(PHASE_TURN_TARGETS_V2)

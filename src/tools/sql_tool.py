@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, text
 
 from src.database.connection import engine
+from src.config import settings
+from src.core.tenancy import current_tenant
 from src.tools.base_tool import BaseHRMSTool
 
 FORBIDDEN_SQL_KEYWORDS = (
@@ -36,6 +38,8 @@ class SQLQueryTool(BaseHRMSTool):
     return_schema: Type[BaseModel] = SQLQueryOutput
 
     def _run(self, query: str, parameters: dict[str, Any] | None = None) -> SQLQueryOutput:
+        if settings.TENANT_ISOLATION_MODE == "enforced" or current_tenant.get() is not None:
+            raise PermissionError("Ad hoc SQL is unavailable in tenant requests. Use the scoped record queries.")
         clean_query = query.strip()
         params = parameters or {}
 

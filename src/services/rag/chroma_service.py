@@ -1,13 +1,15 @@
 import json
 import logging
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import chromadb
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
-from src.database.connection import engine
+from src.config import settings
+from src.database.connection import engine, tenant_vector_connection
 
 logger = logging.getLogger(__name__)
 
@@ -47,8 +49,10 @@ def _build_pg_where(where: dict[str, Any] | None, params: dict[str, Any], prefix
                 clauses.append("FALSE")
                 continue
             param_name = f"{prefix}_in_{idx}"
+            key_name = f"{prefix}_key_{idx}"
             params[param_name] = in_vals
-            clauses.append(f"(metadata ->> '{key}') = ANY(:{param_name})")
+            params[key_name] = key
+            clauses.append(f"(metadata ->> CAST(:{key_name} AS text)) = ANY(:{param_name})")
         else:
             param_name = f"{prefix}_eq_{idx}"
             params[param_name] = json.dumps({key: value})
@@ -66,7 +70,7 @@ class _PgVectorCollectionProxy:
 
     def get(self, ids: list[str] | None = None, where: dict[str, Any] | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {"collection": self.name}
-        sql = "SELECT id, content, metadata FROM rag_chunks WHERE collection_name = :collection"
+        sql = "SELECT id, content, metadata FROM rag_chunks WHERE tenant_id = :tenant_id AND collection_name = :collection"
         if ids:
             params["ids"] = [str(i) for i in ids]
             sql += " AND id = ANY(:ids)"
@@ -74,8 +78,8 @@ class _PgVectorCollectionProxy:
         if where_sql:
             sql += f" AND {where_sql}"
 
-        with engine.connect() as conn:
-            rows = conn.execute(text(sql), params).fetchall()
+        with tenant_vector_connection() as (conn, tenant_id):
+            rows = conn.execute(text(sql), {**params, "tenant_id": tenant_id}).fetchall()
         return {
             "ids": [r[0] for r in rows],
             "documents": [r[1] for r in rows],
@@ -94,6 +98,8 @@ class ChromaService:
             and engine.dialect.name == "postgresql"
         )
         self.backend = "pgvector" if use_pgvector else "chromadb"
+        if self.backend == "chromadb" and settings.TENANT_ISOLATION_MODE == "enforced":
+            raise RuntimeError("Enforced tenant isolation requires the PostgreSQL vector store")
         self.storage_path: Path | None = None
         self.client = None
         self._collections: dict[str, Any] = {}
@@ -157,6 +163,8 @@ class ChromaService:
         documents: list[str],
         embeddings: list[list[float]],
         metadatas: list[dict[str, Any]],
+        *,
+        transaction: tuple[Connection, int] | None = None,
     ) -> None:
         if not documents:
             return
@@ -167,19 +175,21 @@ class ChromaService:
             logger.info("Upserting %s RAG document(s) in pgvector %s", len(documents), collection_name)
             stmt = text(
                 """
-                INSERT INTO rag_chunks (id, collection_name, content, embedding, metadata)
-                VALUES (:id, :collection_name, :content, CAST(:embedding AS vector), CAST(:metadata AS jsonb))
-                ON CONFLICT (collection_name, id) DO UPDATE SET
+                INSERT INTO rag_chunks (tenant_id, id, collection_name, content, embedding, metadata)
+                VALUES (:tenant_id, :id, :collection_name, :content, CAST(:embedding AS vector), CAST(:metadata AS jsonb))
+                ON CONFLICT (tenant_id, collection_name, id) DO UPDATE SET
                     content = EXCLUDED.content,
                     embedding = EXCLUDED.embedding,
                     metadata = EXCLUDED.metadata
                 """
             )
-            with engine.begin() as conn:
+            connection = nullcontext(transaction) if transaction is not None else tenant_vector_connection()
+            with connection as (conn, tenant_id):
                 for idx, doc_id in enumerate(ids):
                     conn.execute(
                         stmt,
                         {
+                            "tenant_id": tenant_id,
                             "id": str(doc_id),
                             "collection_name": collection_name,
                             "content": documents[idx],
@@ -189,6 +199,8 @@ class ChromaService:
                     )
             return
 
+        if transaction is not None:
+            raise ValueError("Transactional RAG writes require pgvector")
         logger.info("Upserting %s RAG document(s) in %s", len(documents), collection_name)
         self.get_collection(collection_name).upsert(
             ids=ids,
@@ -202,10 +214,10 @@ class ChromaService:
             return
         if self.backend == "pgvector":
             logger.info("Deleting %s RAG document(s) from pgvector %s", len(ids), collection_name)
-            with engine.begin() as conn:
+            with tenant_vector_connection() as (conn, tenant_id):
                 conn.execute(
-                    text("DELETE FROM rag_chunks WHERE collection_name = :collection AND id = ANY(:ids)"),
-                    {"collection": collection_name, "ids": [str(i) for i in ids]},
+                    text("DELETE FROM rag_chunks WHERE tenant_id = :tenant_id AND collection_name = :collection AND id = ANY(:ids)"),
+                    {"tenant_id": tenant_id, "collection": collection_name, "ids": [str(i) for i in ids]},
                 )
             return
         logger.info("Deleting %s RAG document(s) from %s", len(ids), collection_name)
@@ -215,12 +227,12 @@ class ChromaService:
         if self.backend == "pgvector":
             logger.info("Deleting RAG documents from pgvector %s where=%s", collection_name, where)
             params: dict[str, Any] = {"collection": collection_name}
-            sql = "DELETE FROM rag_chunks WHERE collection_name = :collection"
+            sql = "DELETE FROM rag_chunks WHERE tenant_id = :tenant_id AND collection_name = :collection"
             where_sql = _build_pg_where(where, params)
             if where_sql:
                 sql += f" AND {where_sql}"
-            with engine.begin() as conn:
-                conn.execute(text(sql), params)
+            with tenant_vector_connection() as (conn, tenant_id):
+                conn.execute(text(sql), {**params, "tenant_id": tenant_id})
             return
         logger.info("Deleting RAG documents from %s where=%s", collection_name, where)
         self.get_collection(collection_name).delete(where=where)
@@ -243,15 +255,15 @@ class ChromaService:
             }
             sql = (
                 "SELECT id, content, metadata, (embedding <=> CAST(:qvec AS vector)) AS distance "
-                "FROM rag_chunks WHERE collection_name = :collection"
+                "FROM rag_chunks WHERE tenant_id = :tenant_id AND collection_name = :collection"
             )
             where_sql = _build_pg_where(where, params)
             if where_sql:
                 sql += f" AND {where_sql}"
             sql += " ORDER BY embedding <=> CAST(:qvec AS vector) ASC LIMIT :top_k"
 
-            with engine.connect() as conn:
-                rows = conn.execute(text(sql), params).fetchall()
+            with tenant_vector_connection() as (conn, tenant_id):
+                rows = conn.execute(text(sql), {**params, "tenant_id": tenant_id}).fetchall()
 
             return [
                 {
