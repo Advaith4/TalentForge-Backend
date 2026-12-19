@@ -625,9 +625,10 @@ def get_session():
 
 
 @contextmanager
-def tenant_session(context: TenantContext | None = None):
+def tenant_session(context: TenantContext | None = None, *, inherit_context: bool = True):
     with TenantSession(engine) as session:
-        context = context or current_tenant.get()
+        if context is None and inherit_context:
+            context = current_tenant.get()
         if context is not None:
             bind_tenant(session, context)
         elif settings.TENANT_ISOLATION_MODE == "compatibility":
@@ -674,6 +675,7 @@ def _ensure_job_status_column() -> None:
     try:
         with Session(engine) as session:
             session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'OPEN'"))
+            session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE"))
             session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
             session.commit()
     except Exception as exc:

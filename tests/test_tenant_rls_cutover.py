@@ -187,6 +187,126 @@ def test_all_routes_reject_a_token_with_another_tenant_claim(enforced_api):
     }).status_code == 404
 
 
+def test_tenant_switch_revalidates_membership_and_scopes_the_new_token(enforced_api, monkeypatch):
+    client, admin, _ = enforced_api
+    login = client.post("/api/auth/login", json={"username": "tenant-admin", "password": "MatrixPassword!42"})
+    assert login.status_code == 200
+    account = login.json()
+    original = {"Authorization": f"Bearer {account['access_token']}"}
+    with Session(admin) as session:
+        other = session.get(Tenant, FOREIGN_ID)
+        target = {"tenant_public_id": other.public_id}
+        invitation = TenantMembership(tenant_id=other.id, user_id=account["user_id"], role="hr", status="invited")
+        session.add(invitation)
+        session.commit()
+        membership_id = invitation.id
+
+    assert client.post("/api/auth/switch-tenant", headers=original, json=target).status_code == 403
+    monkeypatch.setattr(settings, "TENANT_SWITCHING_ENABLED", True)
+    assert client.post("/api/auth/switch-tenant", headers=original, json=target).status_code == 404
+    with Session(admin) as session:
+        membership = session.get(TenantMembership, membership_id)
+        membership.status = "active"
+        session.commit()
+
+    tenants = client.get("/api/auth/tenants", headers=original).json()
+    assert {tenant["slug"] for tenant in tenants} == {"default", "other-company"}
+    switched = client.post("/api/auth/switch-tenant", headers=original, json=target)
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["tenant"]["slug"] == "other-company"
+    assert switched.json()["role"] == "hr"
+    other_headers = {"Authorization": f"Bearer {switched.json()['access_token']}"}
+    assert SECRET not in client.get("/api/departments", headers=original).text
+    assert SECRET in client.get("/api/departments", headers=other_headers).text
+    with Session(admin) as session:
+        membership = session.get(TenantMembership, membership_id)
+        membership.status = "disabled"
+        session.commit()
+    assert client.get("/api/departments", headers=other_headers).status_code == 401
+    assert client.get("/api/departments", headers=original).status_code == 200
+
+
+def test_browser_session_rotates_and_rejects_reuse(enforced_api, monkeypatch):
+    client, admin, _ = enforced_api
+    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", False)
+    headers = {"X-TalentForge-Browser": "1"}
+    response = client.post("/api/auth/login", headers=headers,
+                           json={"username": "tenant-admin", "password": "MatrixPassword!42"})
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"] is None
+    assert all("HttpOnly" in value for value in response.headers.get_list("set-cookie"))
+    old_refresh = response.cookies["tf_refresh"]
+    assert client.get("/api/auth/session").status_code == 200
+    assert client.get("/api/departments", headers={"X-TalentForge-Tenant": "other-company"}).status_code == 403
+    assert client.post("/api/designations", json={"name": "CSRF"}).status_code == 403
+    assert client.post("/api/auth/refresh", headers={**headers, "Origin": "https://unexpected.example"}).status_code == 403
+    renewed = client.post("/api/auth/refresh", headers=headers)
+    assert renewed.status_code == 200, renewed.text
+    assert renewed.cookies["tf_refresh"] != old_refresh
+    reused = client.post("/api/auth/refresh", headers={**headers, "Cookie": f"tf_refresh={old_refresh}"})
+    assert reused.status_code == 401
+    assert client.post("/api/auth/refresh", headers=headers).status_code == 401
+    assert client.post("/api/auth/logout", headers=headers).status_code == 204
+    assert client.get("/api/auth/session").status_code == 401
+    assert client.post("/api/auth/login", headers=headers,
+                       json={"username": "tenant-admin", "password": "MatrixPassword!42"}).status_code == 200
+    with admin.begin() as connection:
+        connection.execute(text("UPDATE public.users SET hashed_password=:verifier WHERE username='tenant-admin'"),
+                           {"verifier": hash_password("NewPassword!42")})
+    assert client.post("/api/auth/refresh", headers=headers).status_code == 401
+
+
+def test_organization_provisioning_invitation_and_public_jobs(enforced_api, monkeypatch):
+    client, admin, _ = enforced_api
+    monkeypatch.setattr(settings, "TENANT_SWITCHING_ENABLED", True)
+    login = client.post("/api/auth/login", json={"username": "tenant-admin", "password": "MatrixPassword!42"})
+    original = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    legacy = create_access_token(login.json()["user_id"], "tenant-admin", "admin")
+    assert client.get("/api/auth/session", headers={"Authorization": f"Bearer {legacy}"}).status_code == 401
+    created = client.post("/api/organizations", headers=original, json={"name": "Acme", "slug": "acme"})
+    assert created.status_code == 201, created.text
+    target = {"tenant_public_id": created.json()["public_id"]}
+    switched = client.post("/api/auth/switch-tenant", headers=original, json=target)
+    assert switched.status_code == 200, switched.text
+    owner = {"Authorization": f"Bearer {switched.json()['access_token']}"}
+    assert switched.json()["tenant"]["role"] == "tenant_owner"
+    assert "General" in client.get("/api/departments", headers=owner).text
+    invited = client.post("/api/organizations/invitations", headers=owner,
+                          json={"email": "invitee@example.com", "role": "hr"})
+    assert invited.status_code == 201, invited.text
+    new_user = client.post("/api/auth/register", json={"username": "invitee", "password": "CandidatePassword!42"})
+    pending = {"Authorization": f"Bearer {new_user.json()['access_token']}"}
+    accept = {"token": invited.json()["token"]}
+    other_user = client.post("/api/auth/register", json={"username": "other-invitee", "password": "CandidatePassword!42"})
+    other_headers = {"Authorization": f"Bearer {other_user.json()['access_token']}"}
+    assert client.post("/api/organizations/invitations/accept", headers=other_headers, json=accept).status_code == 404
+    with admin.begin() as connection:
+        assert connection.execute(text("SELECT email FROM public.users WHERE username='other-invitee'")).scalar_one() is None
+        connection.execute(text("UPDATE public.users SET email='Invitee@Example.com' WHERE username='invitee'"))
+    assert client.post("/api/organizations/invitations/accept", headers=pending, json=accept).status_code == 200
+    assert client.post("/api/organizations/invitations/accept", headers=pending, json=accept).status_code == 404
+    switched_hr = client.post("/api/auth/switch-tenant", headers=pending, json=target)
+    hr = {"Authorization": f"Bearer {switched_hr.json()['access_token']}"}
+    assert switched_hr.json()["role"] == "hr"
+    assert client.get("/api/organizations/members", headers=hr).status_code == 403
+    with admin.begin() as connection:
+        connection.execute(text("UPDATE public.job_postings SET is_public=true WHERE id=:id"), {"id": FOREIGN_ID})
+    assert SECRET in client.get("/api/careers/other-company").text
+    assert SECRET not in client.get("/api/careers/acme").text
+    candidate_token = create_access_token(FOREIGN_ID + 1, "shared-candidate", tenant_public_id=login.json()["tenant"]["public_id"])
+    candidate = {"Authorization": f"Bearer {candidate_token}"}
+    history = client.get("/api/applications/me", headers=candidate)
+    assert history.status_code == 200, history.text
+    assert [(item["id"], item["tenant"]["slug"]) for item in history.json()] == [(FOREIGN_ID, "other-company")]
+    assert client.post(f"/api/applications/{FOREIGN_ID}/withdraw", headers=candidate).status_code == 204
+    assert client.get("/api/applications/me", headers=candidate).json()[0]["withdrawn_at"] is not None
+    listed = client.get("/api/organizations/members", headers=owner).json()
+    member = next(row for row in listed if row["username"] == "invitee")
+    changed = client.patch(f"/api/organizations/members/{member['id']}", headers=owner, json={"status": "disabled"})
+    assert changed.status_code == 200, changed.text
+    assert client.get("/api/departments", headers=hr).status_code == 401
+
+
 def test_runtime_consent_and_vector_isolation(enforced_api):
     _client, admin, runtime = enforced_api
     with admin.connect() as connection:

@@ -54,6 +54,7 @@ class JobPosting(TenantScoped, table=True):
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
     status: str = Field(default="OPEN", max_length=20, index=True)
+    is_public: bool = Field(default=False, sa_column_kwargs={"server_default": "false"})
     created_at: datetime = Field(default_factory=utc_now_naive)
     created_by: int = Field(foreign_key="users.id", index=True)
 

@@ -33,6 +33,7 @@ class JobCreateReq(BaseModel):
     hiring_manager_id: int | None = None
     salary_range: str = Field(default="", max_length=120)
     experience_required: str = Field(default="", max_length=120)
+    is_public: bool = False
 
 
 class JobUpdateReq(BaseModel):
@@ -44,6 +45,7 @@ class JobUpdateReq(BaseModel):
     hiring_manager_id: int | None = None  # send null to remove the hiring manager
     salary_range: str | None = Field(default=None, max_length=120)
     experience_required: str | None = Field(default=None, max_length=120)
+    is_public: bool | None = None
 
 
 @router.get("")
@@ -93,6 +95,7 @@ def create_job(
         experience_required=req.experience_required.strip(),
         status=JOB_STATUS_OPEN,
         created_by=current_user.id,
+        is_public=req.is_public,
         created_at=utc_now_naive(),
     )
     session.add(job)

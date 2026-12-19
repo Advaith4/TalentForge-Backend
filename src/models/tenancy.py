@@ -52,6 +52,17 @@ class TenantMembership(SQLModel, table=True):
     last_active_at: datetime | None = None
 
 
+class BrowserSession(SQLModel, table=True):
+    __tablename__ = "browser_sessions"
+
+    id: str = Field(primary_key=True, max_length=36)
+    user_id: int = Field(foreign_key="users.id", ondelete="CASCADE", index=True)
+    tenant_id: int = Field(foreign_key="tenants.id", ondelete="CASCADE", index=True)
+    token_hash: str = Field(max_length=64)
+    expires_at: datetime
+    revoked_at: datetime | None = None
+
+
 class TenantInvitation(SQLModel, table=True):
     __tablename__ = "tenant_invitations"
     __table_args__ = (

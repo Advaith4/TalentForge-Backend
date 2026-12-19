@@ -38,6 +38,7 @@ def job_payload(job: JobPosting) -> dict[str, Any]:
         "salary_range": job.salary_range,
         "experience_required": job.experience_required,
         "status": job.status or "OPEN",
+        "is_public": job.is_public,
         "created_at": job.created_at.isoformat() if job.created_at else None,
         "created_by": job.created_by,
     }

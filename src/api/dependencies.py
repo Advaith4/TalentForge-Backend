@@ -16,11 +16,13 @@ from src.core.auth_throttle import AuthThrottle
 from src.core.redis_client import get_redis
 from src.core.redis_throttle import check_shared_limit
 from src.core.security import decode_token
-from src.core.tenancy import TenantContext, current_tenant, resolve_default_tenant, tenant_work_key
+from src.config import settings
+from src.core.tenancy import TenantContext, current_tenant, resolve_tenant_context, tenant_work_key
 from src.database.connection import get_session
 from src.database.tenant_sessions import bind_tenant
 from src.models import User
 from src.services.authentication import load_verified_identity
+from src.services.browser_sessions import ACCESS_COOKIE, require_browser_request
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -35,6 +37,8 @@ def _resolve_token_context(
     payload = decode_token(credentials.credentials)
     if payload is None:
         return None
+    if settings.TENANT_ISOLATION_MODE == "enforced" and "tid" not in payload:
+        return None
 
     try:
         user_id = int(payload["sub"])
@@ -45,16 +49,19 @@ def _resolve_token_context(
     if user is None:
         return None
 
-    context = resolve_default_tenant(session, user)
+    public_id = payload.get("tid")
+    if "tid" in payload and (not isinstance(public_id, str) or not public_id or len(public_id) > 36):
+        return None
+    context = resolve_tenant_context(session, user, public_id)
     if context is None:
         return None
 
     token_role = str(payload.get("role") or "").lower()
     if token_role != context.legacy_role:
         return None
-
-    if "tid" in payload and payload["tid"] != context.tenant_public_id:
+    if "mid" in payload and payload["mid"] != context.membership_id:
         return None
+
     bind_tenant(session, context)
     return context
 
@@ -64,7 +71,14 @@ async def _optional_tenant_context(
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
     session: Session = Depends(get_session),
 ) -> AsyncIterator[TenantContext | None]:
+    if credentials is None and (token_cookie := request.cookies.get(ACCESS_COOKIE)):
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            require_browser_request(request)
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token_cookie)
     context = await run_in_threadpool(_resolve_token_context, credentials, session)
+    requested_slug = request.headers.get("x-talentforge-tenant")
+    if context is not None and requested_slug and requested_slug != context.tenant_slug:
+        raise HTTPException(status_code=403, detail="tenant_mismatch")
     if context is not None:
         request.state.tenant_context = context
     token = current_tenant.set(context)

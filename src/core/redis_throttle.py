@@ -32,9 +32,9 @@ return {0, 0}
 """
 
 
-def check_shared_limit(client: Redis, key: str, throttle: AuthThrottle) -> None:
+def check_shared_limit(client: Redis, key: str, throttle: AuthThrottle, *, namespace: str = "ai-rate") -> None:
     milliseconds, limit = client.eval(
-        _CHECK, 1, f"talentforge:ai-rate:v1:{key}",
+        _CHECK, 1, f"talentforge:{namespace}:v1:{key}",
         throttle.per_minute, throttle.per_hour, uuid4().hex,
     )
     if milliseconds:

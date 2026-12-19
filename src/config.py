@@ -33,13 +33,17 @@ class Settings(BaseSettings):
     AUTO_CREATE_DB_SCHEMA: bool = True
     DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
     TENANT_ISOLATION_MODE: Literal["compatibility", "enforced"] = "compatibility"
+    TENANT_SWITCHING_ENABLED: bool = False
     REDIS_URL: str = ""
     DOCUMENT_STORAGE_ROOT: str = "data"
 
     # --- JWT ---
     SECRET_KEY: str = "change-me-in-production-min-32-chars!!"
     ALGORITHM: str = "HS256"
+    JWT_KEY_ID: str = "current"
+    JWT_PREVIOUS_KEYS: dict[str, str] = {}
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7 days
+    AUTH_COOKIE_SECURE: bool = True
     AUTH_THROTTLE_ENABLED: bool = True
 
     # --- CORS ---

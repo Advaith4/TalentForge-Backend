@@ -1,11 +1,12 @@
 import json
 import logging
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
 import chromadb
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from src.config import settings
 from src.database.connection import engine, tenant_vector_connection
@@ -162,6 +163,8 @@ class ChromaService:
         documents: list[str],
         embeddings: list[list[float]],
         metadatas: list[dict[str, Any]],
+        *,
+        transaction: tuple[Connection, int] | None = None,
     ) -> None:
         if not documents:
             return
@@ -180,7 +183,8 @@ class ChromaService:
                     metadata = EXCLUDED.metadata
                 """
             )
-            with tenant_vector_connection() as (conn, tenant_id):
+            connection = nullcontext(transaction) if transaction is not None else tenant_vector_connection()
+            with connection as (conn, tenant_id):
                 for idx, doc_id in enumerate(ids):
                     conn.execute(
                         stmt,
@@ -195,6 +199,8 @@ class ChromaService:
                     )
             return
 
+        if transaction is not None:
+            raise ValueError("Transactional RAG writes require pgvector")
         logger.info("Upserting %s RAG document(s) in %s", len(documents), collection_name)
         self.get_collection(collection_name).upsert(
             ids=ids,

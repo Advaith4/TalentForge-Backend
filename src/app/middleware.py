@@ -17,7 +17,8 @@ def configure_middleware(app: FastAPI) -> None:
         allow_origins=settings.ALLOWED_ORIGINS,
         allow_credentials=True,
         allow_methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "X-Request-ID",
+                       "X-TalentForge-Browser", "X-TalentForge-Tenant"],
         expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-ID"],
     )
     app.add_middleware(SecurityHeadersMiddleware)

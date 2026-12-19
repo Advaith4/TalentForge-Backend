@@ -20,6 +20,7 @@ pytestmark = pytest.mark.integration
 GLOBAL_OR_CATALOG_TABLES = {
     "users", "resumes", "candidate_profiles", "candidate_documents", "career_coach_memory",
     "mock_interview_sessions", "tenants", "tenant_memberships", "tenant_invitations", "tenant_ai_usage",
+    "browser_sessions",
 }
 
 

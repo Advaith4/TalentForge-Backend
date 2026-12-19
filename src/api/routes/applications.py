@@ -14,8 +14,8 @@ from fastapi import (
 from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
-from src.api.dependencies import require_roles
-from src.core.tenancy import TenantContext
+from src.api.dependencies import get_tenant_context, require_roles
+from src.core.tenancy import TenantContext, tenant_switching_enabled
 from src.database.connection import get_session, tenant_session
 from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
 from src.models import (
@@ -25,6 +25,7 @@ from src.models import (
     HumanEvaluation,
     InterviewSession,
     JobPosting,
+    Tenant,
     User,
 )
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
@@ -54,8 +55,31 @@ async def apply_to_job(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate")),
 ):
+    return await _apply_to_job(job_id, file, background_tasks, session, current_user)
+
+
+@router.post("/careers/{slug}/apply", status_code=201)
+async def apply_to_public_job(
+    slug: str,
+    background_tasks: BackgroundTasks,
+    job_id: int = Form(...),
+    file: UploadFile = File(...),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("candidate")),
+):
+    if not tenant_switching_enabled() or current_user.role != "candidate":
+        raise HTTPException(status_code=404, detail="Job not found")
+    tenant = session.exec(select(Tenant).where(Tenant.slug == slug, Tenant.status == "active")).one_or_none()
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    context = TenantContext(tenant.id, tenant.public_id, current_user, "candidate")
+    with tenant_session(context) as target:
+        return await _apply_to_job(job_id, file, background_tasks, target, current_user, public_only=True)
+
+
+async def _apply_to_job(job_id, file, background_tasks, session, current_user, *, public_only=False):
     job = session.get(JobPosting, job_id)
-    if not job:
+    if not job or (public_only and not job.is_public):
         raise HTTPException(status_code=404, detail="Job not found")
     if job.status != "OPEN":
         detail = (
@@ -115,10 +139,29 @@ def _run_analysis_background(application_id: int, context: TenantContext) -> Non
 def my_applications(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate")),
+    context: TenantContext = Depends(get_tenant_context),
 ):
+    if tenant_switching_enabled():
+        table = CandidateApplication.__table__
+        rows = session.connection().execute(
+            select(table.c.tenant_id).where(table.c.candidate_user_id == current_user.id).distinct()
+        ).scalars()
+        tenants = session.exec(select(Tenant).where(Tenant.id.in_({*rows, context.tenant_id}))).all()
+        history = []
+        for tenant in tenants:
+            with tenant_session(TenantContext(tenant.id, tenant.public_id, current_user, "candidate")) as target:
+                items = _candidate_history(target, current_user.id)
+                for item in items:
+                    item["tenant"] = {"slug": tenant.slug, "name": tenant.name}
+                history.extend(items)
+        return sorted(history, key=lambda item: item["application_date"], reverse=True)
+    return _candidate_history(session, current_user.id)
+
+
+def _candidate_history(session: Session, user_id: int):
     applications = session.exec(
         select(CandidateApplication)
-        .where(CandidateApplication.candidate_user_id == current_user.id)
+        .where(CandidateApplication.candidate_user_id == user_id)
         .order_by(CandidateApplication.application_date.desc())
     ).all()
     return _bulk_application_payloads(session, applications, include_resume=False)
@@ -159,6 +202,18 @@ def withdraw(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate")),
 ):
+    if tenant_switching_enabled():
+        table = CandidateApplication.__table__
+        tenant_id = session.connection().execute(select(table.c.tenant_id).where(
+            table.c.id == application_id, table.c.candidate_user_id == current_user.id,
+        )).scalar_one_or_none()
+        tenant = session.get(Tenant, tenant_id) if tenant_id is not None else None
+        if tenant is None:
+            raise HTTPException(status_code=404, detail="Application not found")
+        with tenant_session(TenantContext(tenant.id, tenant.public_id, current_user, "candidate")) as target:
+            withdraw_application(target, application_id, current_user.id)
+            target.commit()
+        return
     withdraw_application(session, application_id, current_user.id)
     session.commit()
 
