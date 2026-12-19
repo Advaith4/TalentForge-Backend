@@ -19,7 +19,7 @@ from src.database import connection as database
 from src.database.tenant_rls import APP_TABLES, revoke_postgrest
 from src.main import app
 from src.models import (
-    CandidateApplication, CandidateDocument, CandidateProfile, CompanyDocument, Department,
+    AuditLog, CandidateApplication, CandidateDocument, CandidateProfile, CompanyDocument, Department,
     Designation, Employee, EmployeeOnboarding, EmployeeOnboardingTask, EmployeeTicket,
     HRNotification, InterviewSession, JobPosting, LeaveRequest, MockInterviewSession,
     OnboardingRequiredDocument, OnboardingTask, OnboardingTemplate, Resume, Tenant, TenantMembership, User,
@@ -305,6 +305,35 @@ def test_organization_provisioning_invitation_and_public_jobs(enforced_api, monk
     changed = client.patch(f"/api/organizations/members/{member['id']}", headers=owner, json={"status": "disabled"})
     assert changed.status_code == 200, changed.text
     assert client.get("/api/departments", headers=hr).status_code == 401
+    with Session(admin) as session:
+        session.add(AuditLog(tenant_id=FOREIGN_ID, action="MEMBER_INVITED", resource_type=SECRET))
+        session.commit()
+    response = client.get("/api/organizations/audit?page=1&page_size=1&action=member", headers=owner)
+    assert response.status_code == 200, response.text
+    audit = response.json()
+    assert audit["total"] == 2
+    assert audit["items"][0]["action"] == "MEMBERSHIP_UPDATED"
+    older = client.get("/api/organizations/audit?page=2&page_size=1&action=member", headers=owner).json()
+    assert older["items"][0]["resource_type"] == "invitation"
+    assert client.get("/api/organizations/audit?page=1", headers=pending).status_code == 403
+    deletion = "/api/organizations/deletion"
+    assert client.post(deletion, headers=owner, json={"confirm_slug": "acme"}).status_code == 404
+    monkeypatch.setattr(settings, "TENANT_DELETION_REQUESTS_ENABLED", True)
+    assert client.post(deletion, headers=original, json={"confirm_slug": "default"}).status_code == 403
+    assert client.post(deletion, headers=owner, json={"confirm_slug": "other-company"}).status_code == 422
+    scheduled = client.post(deletion, headers=owner, json={"confirm_slug": "acme"})
+    assert scheduled.status_code == 202, scheduled.text
+    assert client.get("/api/departments", headers=owner).status_code == 401
+    assert client.get("/api/careers/acme").status_code == 404
+    assert client.get("/api/departments", headers=original).status_code == 200
+    with admin.connect() as connection:
+        state = connection.execute(text("""
+            SELECT status, deletion_due_at - timezone('utc', now())
+            FROM public.tenants WHERE slug = 'acme'
+        """)).one()
+        assert state.status == "pending_deletion"
+        assert 29 < state[1].total_seconds() / 86400 <= 30
+        assert connection.execute(text("SELECT count(*) FROM public.audit_logs WHERE action='ORGANIZATION_DELETION_REQUESTED'")).scalar_one() == 1
 
 
 def test_runtime_consent_and_vector_isolation(enforced_api):

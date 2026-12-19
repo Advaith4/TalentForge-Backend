@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
     TENANT_ISOLATION_MODE: Literal["compatibility", "enforced"] = "compatibility"
     TENANT_SWITCHING_ENABLED: bool = False
+    TENANT_DELETION_REQUESTS_ENABLED: bool = False
     REDIS_URL: str = ""
     DOCUMENT_STORAGE_ROOT: str = "data"
 

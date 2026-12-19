@@ -111,6 +111,7 @@ def create_db_and_tables() -> None:
     with engine.begin() as connection:
         for statement in INSTALL_STATEMENTS:
             connection.exec_driver_sql(statement)
+        connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS deletion_due_at timestamp")
         connection.exec_driver_sql("ALTER TABLE public.candidate_applications ADD COLUMN IF NOT EXISTS withdrawn_at timestamp")
         partitioned = set(connection.exec_driver_sql("""
             SELECT table_name FROM information_schema.columns

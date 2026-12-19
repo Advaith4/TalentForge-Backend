@@ -20,6 +20,7 @@ class Tenant(SQLModel, table=True):
     status: str = Field(default="active", max_length=20)
     plan: str = Field(default="free", max_length=32)
     data_region: str | None = Field(default=None, max_length=32)
+    deletion_due_at: datetime | None = None
     settings: str = "{}"
     created_at: datetime = Field(default_factory=utc_now_naive)
 
