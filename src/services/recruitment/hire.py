@@ -65,6 +65,9 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
             membership = TenantMembership(tenant_id=application.tenant_id, user_id=candidate.id, role="employee")
         elif membership.status != "active":
             raise HTTPException(status_code=409, detail="The candidate's tenant membership is inactive.")
+        elif membership.role not in ("candidate", "employee"):
+            # Hiring must never demote existing staff; change staff roles in organization settings.
+            raise HTTPException(status_code=409, detail="The candidate is already a staff member of this organization.")
         else:
             membership.role = "employee"
         session.add(membership)

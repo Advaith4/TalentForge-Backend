@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
+from src.app.admission import DatabaseAdmissionMiddleware
 from src.config import settings
 from src.core.logging_middleware import RequestTracingMiddleware
 from src.core.security_headers import SecurityHeadersMiddleware
@@ -22,3 +23,5 @@ def configure_middleware(app: FastAPI) -> None:
         expose_headers=["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-Request-ID"],
     )
     app.add_middleware(SecurityHeadersMiddleware)
+    # Outermost: queue requests on the event loop before they can hold a thread or a connection.
+    app.add_middleware(DatabaseAdmissionMiddleware)

@@ -51,6 +51,9 @@ jobs:
           tests/test_tenancy.py
           tests/test_tenant_partition.py
           tests/test_tenant_rls_cutover.py
+          tests/test_tenant_concurrency.py
+          tests/test_membership_rls.py
+          tests/security/test_tenant_static_guards.py
           tests/test_ai_tenant_state.py
           tests/security/test_auth_foundations.py
           tests/test_api.py
