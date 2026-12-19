@@ -21,7 +21,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # ── JWT helpers ───────────────────────────────────────────────────────────────
 
-def create_access_token(user_id: int, username: str, role: str = "candidate") -> str:
+def create_access_token(user_id: int, username: str, role: str = "candidate", *, tenant_public_id: str | None = None) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
         "sub": str(user_id),
@@ -29,6 +29,8 @@ def create_access_token(user_id: int, username: str, role: str = "candidate") ->
         "role": role,
         "exp": expire,
     }
+    if tenant_public_id is not None:
+        payload["tid"] = tenant_public_id
     return jwt.encode(payload, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
 

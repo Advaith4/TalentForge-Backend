@@ -40,11 +40,10 @@ def pytest_sessionstart(session):
         conn.close()
         session.config._pg_available = True
         print("[conftest] PostgreSQL test database reset: talentforge_test")
-    except Exception as e:
-        print(
-            "[conftest] PostgreSQL test database unavailable; skipping schema reset. "
-            f"Integration tests requiring DB will fail. Error: {type(e).__name__}"
-        )
+    except psycopg2.Error as error:
+        raise pytest.UsageError(
+            f"Could not initialize the disposable PostgreSQL test database ({type(error).__name__})."
+        ) from None
 
 
 def pytest_configure(config):

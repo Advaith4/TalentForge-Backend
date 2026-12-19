@@ -512,21 +512,24 @@ uvicorn src.main:app --host 127.0.0.1 --port 8000
 #### Option C: Docker & Docker Compose
 
 ```powershell
-# Build and run the complete containerized platform
+# Build and run the backend against the database configured in .env
 docker build -t talentforge-ai .
 docker run --env-file .env -p 8000:8000 talentforge-ai
 
-# Or, from the HRMS root folder, use the root compose file
-docker compose up -d --build
+# Start the local test database and Redis from this repository
+docker compose --profile test up -d --wait postgres-test redis
 ```
 
 ---
 
 ## Testing & Quality Assurance
 
-TalentForge features a test suite with **119 automated test cases** covering every domain:
+The backend suite requires a disposable PostgreSQL database. Its setup drops and recreates the database's public schema.
 
 ```powershell
+# Use the local Compose test database
+$env:TEST_DATABASE_URL = 'postgresql://talentforge_test:talentforge_local_test@127.0.0.1:55432/talentforge_test'
+
 # Run the entire test suite
 .\.venv\Scripts\python.exe -m pytest tests/ -v
 

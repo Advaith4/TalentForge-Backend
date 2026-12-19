@@ -36,6 +36,13 @@ def test_versioned_schema_requires_upgrade_and_matches_models(monkeypatch, empty
         with pytest.raises(RuntimeError, match="Database schema revision is out of date"):
             verify_migrations(engine)
 
+        command.upgrade(config, "0005")
+        with engine.begin() as connection:
+            connection.execute(text("""
+                INSERT INTO users (username, hashed_password, role, is_active, created_at)
+                VALUES ('legacy_admin', 'unused', 'admin', true, now()),
+                       ('legacy_candidate', 'unused', 'candidate', true, now())
+            """))
         command.upgrade(config, "head")
         command.upgrade(config, "head")
         verify_migrations(engine)
@@ -45,5 +52,12 @@ def test_versioned_schema_requires_upgrade_and_matches_models(monkeypatch, empty
             index["name"] == "idx_candidate_applications_candidate_job_unique" and index["unique"]
             for index in indexes
         )
+        with engine.connect() as connection:
+            assert connection.execute(text("""
+                SELECT t.slug, t.status, u.username, m.role, m.status
+                FROM tenant_memberships m
+                JOIN tenants t ON t.id = m.tenant_id
+                JOIN users u ON u.id = m.user_id
+            """)).all() == [("default", "active", "legacy_admin", "tenant_admin", "active")]
     finally:
         engine.dispose()

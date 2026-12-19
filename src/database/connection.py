@@ -5,6 +5,7 @@ from sqlalchemy import event, exc
 from sqlmodel import Session, SQLModel, create_engine, text
 
 from src.config import settings
+from src.database.default_tenant_v1 import INSTALL_STATEMENTS
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,9 @@ def create_db_and_tables() -> None:
     _ensure_human_evaluations_table()
     _ensure_llmops_traces_table()
     _ensure_pgvector_rag_table()
+    with engine.begin() as connection:
+        for statement in INSTALL_STATEMENTS:
+            connection.exec_driver_sql(statement)
 
 
 def _ensure_user_role_column() -> None:
