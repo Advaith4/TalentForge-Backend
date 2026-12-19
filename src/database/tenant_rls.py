@@ -6,7 +6,7 @@ from src.database.tenant_partition_v1 import TENANT_TABLES
 
 CONSENT_TABLES = ("candidate_profiles", "candidate_documents", "resumes")
 OWNER_TABLES = ("career_coach_memory", "mock_interview_sessions")
-RLS_TABLES = (*TENANT_TABLES, *CONSENT_TABLES, *OWNER_TABLES, "users")
+RLS_TABLES = (*TENANT_TABLES, *CONSENT_TABLES, *OWNER_TABLES, "users", "tenant_ai_usage")
 APP_TABLES = (*RLS_TABLES, "tenants", "tenant_memberships", "tenant_invitations")
 TENANT_ID = "NULLIF(current_setting('app.tenant_id', true), '')::bigint"
 USER_ID = "NULLIF(current_setting('app.user_id', true), '')::bigint"

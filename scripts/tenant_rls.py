@@ -17,7 +17,8 @@ def verify_visibility(connection):
         raise RuntimeError("The tenant catalog is empty")
 
     expected = {}
-    for table in TENANT_TABLES:
+    scoped_tables = (*TENANT_TABLES, "tenant_ai_usage")
+    for table in scoped_tables:
         counts = connection.exec_driver_sql(
             f"SELECT tenant_id, count(*) FROM public.{table} GROUP BY tenant_id",
         ).all()
@@ -31,7 +32,7 @@ def verify_visibility(connection):
         connection.execute(text("SELECT set_config('app.tenant_id', :tid, true)"), {
             "tid": "" if tenant_id is None else str(tenant_id),
         })
-        for table in TENANT_TABLES:
+        for table in scoped_tables:
             actual = connection.exec_driver_sql(f"SELECT count(*) FROM public.{table}").scalar_one()
             wrong_tenant = connection.execute(text(
                 f"SELECT count(*) FROM public.{table} WHERE tenant_id IS DISTINCT FROM :tid",
@@ -39,7 +40,7 @@ def verify_visibility(connection):
             if actual != expected[table].get(tenant_id, 0) or wrong_tenant:
                 raise RuntimeError(f"Shadow mismatch for {table} and tenant {tenant_id}")
     connection.exec_driver_sql("RESET ROLE")
-    print(f"Verified {len(TENANT_TABLES)} tables across {len(tenants)} tenant(s) and the missing-context case.")
+    print(f"Verified {len(scoped_tables)} tables across {len(tenants)} tenant(s) and the missing-context case.")
 
 
 def main():

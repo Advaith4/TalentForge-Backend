@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     # Models are chosen in src/services/llm_router.py from one shared list. AI_MODELS overrides it
     # ("provider:model,provider:model"); MODEL_NAME and NVIDIA_NIM_MODEL are older settings, still tried last.
     AI_MODELS: str = ""
+    TENANT_AI_MONTHLY_TOKEN_LIMIT: int = 0
+    TENANT_AI_CREDENTIALS: dict[str, dict[Literal["groq", "nvidia_nim", "openai"], list[SecretStr]]] = Field(
+        default_factory=dict,
+    )
     GROQ_API_KEY: str = ""
     NVIDIA_NIM_API_KEY: str = ""
     NVIDIA_NIM_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
@@ -29,6 +33,8 @@ class Settings(BaseSettings):
     AUTO_CREATE_DB_SCHEMA: bool = True
     DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
     TENANT_ISOLATION_MODE: Literal["compatibility", "enforced"] = "compatibility"
+    REDIS_URL: str = ""
+    DOCUMENT_STORAGE_ROOT: str = "data"
 
     # --- JWT ---
     SECRET_KEY: str = "change-me-in-production-min-32-chars!!"

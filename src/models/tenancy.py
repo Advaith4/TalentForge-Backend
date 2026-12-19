@@ -1,7 +1,7 @@
-from datetime import datetime
+from datetime import date, datetime
 from uuid import uuid4
 
-from sqlalchemy import CheckConstraint, UniqueConstraint
+from sqlalchemy import BigInteger, CheckConstraint, UniqueConstraint
 from sqlmodel import Field, SQLModel
 
 from src.shared.time import utc_now_naive
@@ -22,6 +22,15 @@ class Tenant(SQLModel, table=True):
     data_region: str | None = Field(default=None, max_length=32)
     settings: str = "{}"
     created_at: datetime = Field(default_factory=utc_now_naive)
+
+
+class TenantAIUsage(SQLModel, table=True):
+    __tablename__ = "tenant_ai_usage"
+    __table_args__ = (CheckConstraint("used_tokens >= 0", name="ck_tenant_ai_usage_nonnegative"),)
+
+    tenant_id: int = Field(primary_key=True, foreign_key="tenants.id", ondelete="CASCADE", sa_type=BigInteger)
+    month: date = Field(primary_key=True)
+    used_tokens: int = Field(sa_type=BigInteger)
 
 
 class TenantMembership(SQLModel, table=True):

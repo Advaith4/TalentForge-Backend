@@ -4,7 +4,7 @@ import time
 
 from groq import Groq
 
-from src.services.llm_router import key_manager
+from src.services.llm_router import active_key_manager
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +86,7 @@ def transcribe_audio_metadata(
 
     Logs sizes, timings and lengths, never the transcript itself: it is the candidate's own words.
     """
+    key_manager = active_key_manager()
     keys = list(key_manager.keys_by_provider.get("groq", []))
     if not keys:
         raise RuntimeError("Transcription needs a Groq key (GROQ_API_KEY).")

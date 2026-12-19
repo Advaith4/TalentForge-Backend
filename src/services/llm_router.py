@@ -2,11 +2,15 @@ import logging
 import os
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from threading import Lock
 
 import httpx
 import litellm
 from crewai import LLM
+from sqlalchemy.exc import SQLAlchemyError
+from src.core.tenant_ai_credentials import configured_tenant_credentials
+from src.services.tenant_ai_budget import refund_completion, reserve_completion, settle_completion
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +25,16 @@ KEY_PREFIXES = {"groq": "gsk_", "nvidia_nim": "nvapi-"}
 
 class APIKeyManager:
     """Manages API key pools per provider, tracking health and rate limits."""
-    def __init__(self):
+    def __init__(self, configured_keys=None):
         self.keys_by_provider = {"groq": [], "nvidia_nim": []}
         self.health = {}
         self.cooldown_until = {}
         self.lock = Lock()
-        self._load_keys()
+        if configured_keys is None:
+            self._load_keys()
+        else:
+            for provider, key in configured_keys:
+                self._register_key(provider, key)
 
     @property
     def keys(self) -> list[str]:
@@ -89,7 +97,27 @@ class APIKeyManager:
         with self.lock:
             self.health[key] = False
             self.cooldown_until[key] = time.time() + cooldown_seconds
-            logger.warning(f"Key ending with ...{key[-4:]} marked unhealthy. Cooldown for {cooldown_seconds}s.")
+            logger.warning("Provider key marked unhealthy for %ss", cooldown_seconds)
+
+
+@lru_cache(maxsize=128)
+def _tenant_key_manager(tenant: str, configured_keys: tuple[tuple[str, str], ...]) -> APIKeyManager:
+    return APIKeyManager(configured_keys)
+
+
+def active_key_manager() -> APIKeyManager:
+    scoped = configured_tenant_credentials()
+    if scoped is None:
+        return key_manager
+    tenant, credentials = scoped
+    keys = tuple((provider, secret.get_secret_value()) for provider in PROVIDERS
+                 for secret in credentials.get(provider, []))
+    return _tenant_key_manager(tenant, keys)
+
+
+def _provider_scope() -> str:
+    scoped = configured_tenant_credentials()
+    return f"tenant:{scoped[0]}" if scoped is not None else "platform"
 
 
 def get_active_provider() -> str:
@@ -107,6 +135,9 @@ def has_llm_api_key(provider: str | None = None) -> bool:
     if provider is None:
         return any(has_llm_api_key(name) for name in PROVIDERS)
     target = provider.strip().lower()
+    manager = active_key_manager()
+    if manager is not key_manager:
+        return bool(manager.keys_by_provider.get(target))
     env_key = os.getenv(_KEY_ENV.get(target, ""), "").strip()
     return bool(key_manager.keys_by_provider.get(target)) or env_key.startswith(KEY_PREFIXES.get(target, "\0"))
 
@@ -177,22 +208,23 @@ class ModelCatalog:
 
     def __init__(self, fetch=None):
         self._fetch = fetch or self._fetch_models
-        self._cache: dict[str, tuple[float, set[str] | None]] = {}
+        self._cache: dict[tuple[str, str], tuple[float, set[str] | None]] = {}
         self._lock = Lock()
 
     def offers(self, chat_model: ChatModel) -> bool:
+        key = (_provider_scope(), chat_model.provider)
         with self._lock:
-            fetched_at, models = self._cache.get(chat_model.provider, (0.0, None))
+            fetched_at, models = self._cache.get(key, (0.0, None))
             if time.time() - fetched_at > MODEL_LIST_TTL_SECONDS:
                 models = self._fetch(chat_model.provider)
-                self._cache[chat_model.provider] = (time.time(), models)
+                self._cache[key] = (time.time(), models)
         # If the list couldn't be fetched, try the model anyway: the call itself will say if it's gone.
         return models is None or chat_model.model in models
 
     @staticmethod
     def _fetch_models(provider: str) -> set[str] | None:
         url = MODEL_LIST_URLS.get(provider)
-        key = key_manager.get_healthy_key(provider)
+        key = active_key_manager().get_healthy_key(provider)
         if not url or not key:
             return None
         try:
@@ -205,14 +237,14 @@ class ModelCatalog:
 
 
 catalog = ModelCatalog()
-_resting_until: dict[ChatModel, float] = {}
+_resting_until: dict[tuple[str, ChatModel], float] = {}
 _resting_lock = Lock()
 
 
 def rest_model(chat_model: ChatModel, seconds: float) -> None:
     """Send a model to the back of the queue for a while."""
     with _resting_lock:
-        _resting_until[chat_model] = time.monotonic() + seconds
+        _resting_until[(_provider_scope(), chat_model)] = time.monotonic() + seconds
 
 
 def available_models(models: list[ChatModel] | None = None) -> list[ChatModel]:
@@ -221,7 +253,7 @@ def available_models(models: list[ChatModel] | None = None) -> list[ChatModel]:
     usable = [m for m in candidates if has_llm_api_key(m.provider) and catalog.offers(m)]
     now = time.monotonic()
     with _resting_lock:
-        resting = [m for m in usable if _resting_until.get(m, 0) > now]
+        resting = [m for m in usable if _resting_until.get((_provider_scope(), m), 0) > now]
     return [m for m in usable if m not in resting] + resting
 
 
@@ -257,7 +289,7 @@ def get_llm(temperature=0.5, provider=None, model=None):
     return LLM(
         model=model_name,
         temperature=temperature,
-        api_key=key_manager.get_healthy_key(chosen_provider) or "missing-key",
+        api_key=active_key_manager().get_healthy_key(chosen_provider) or "missing-key",
         base_url=os.getenv("NVIDIA_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1") if chosen_provider == "nvidia_nim" else None,
         timeout=DEFAULT_TIMEOUT_SECONDS,
     )
@@ -311,6 +343,7 @@ def _routed_completion(*args, **kwargs):
     if not chain:
         raise RuntimeError("No AI model is configured. Set GROQ_API_KEY or NVIDIA_NIM_API_KEY.")
 
+    manager = active_key_manager()
     last_exc: Exception | None = None
     for chat_model in chain:
         call = dict(kwargs, model=chat_model.litellm_name)
@@ -318,24 +351,39 @@ def _routed_completion(*args, **kwargs):
         call.pop("base_url", None)
         if chat_model.provider == "nvidia_nim":
             call["api_base"] = os.getenv("NVIDIA_NIM_BASE_URL", "https://integrate.api.nvidia.com/v1")
-        keys = key_manager.keys_by_provider.get(chat_model.provider, [])
+        keys = manager.keys_by_provider.get(chat_model.provider, [])
+        if manager is not key_manager and not keys:
+            continue
         for _attempt in range(max(1, len(keys))):
-            key = key_manager.get_healthy_key(chat_model.provider)
+            key = manager.get_healthy_key(chat_model.provider)
             if key:
                 call["api_key"] = key
+            reservation = reserve_completion(call, args)
             started = time.monotonic()
             try:
-                return _original_completion(*args, **call)
+                response = _original_completion(*args, **call)
             except Exception as exc:  # noqa: BLE001 - classified below; unknown errors are re-raised
                 last_exc = exc
                 kind = _classify(exc)
                 logger.warning("AI call to %s failed after %.1fs (%s: %s)", chat_model.label,
                                time.monotonic() - started, kind, type(exc).__name__)
+                status_code = getattr(exc, "status_code", None)
+                if type(status_code) is int:
+                    rejected = 400 <= status_code < 500 and status_code not in (408, 499)
+                else:
+                    rejected = kind in {"rate_limit", "auth", "gone"}
+                if rejected:
+                    try:
+                        refund_completion(reservation)
+                    except SQLAlchemyError as refund_error:
+                        logger.error("AI token refund failed after %s rejected the request (%s)",
+                                     chat_model.label, type(refund_error).__name__)
+                        raise exc from refund_error
                 if kind == "rate_limit":
-                    key_manager.mark_unhealthy(key, cooldown_seconds=60.0)
+                    manager.mark_unhealthy(key, cooldown_seconds=60.0)
                     continue
                 if kind == "auth":
-                    key_manager.mark_unhealthy(key, cooldown_seconds=3600.0)
+                    manager.mark_unhealthy(key, cooldown_seconds=3600.0)
                     continue
                 if kind == "gone":
                     rest_model(chat_model, GONE_MODEL_COOLDOWN_SECONDS)
@@ -344,6 +392,9 @@ def _routed_completion(*args, **kwargs):
                     rest_model(chat_model, SLOW_MODEL_COOLDOWN_SECONDS)
                     break
                 raise
+            else:
+                settle_completion(reservation, response)
+                return response
         else:
             # Every key of this provider was rate limited or rejected: let the next model try.
             rest_model(chat_model, 60.0)

@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy.engine import make_url
 
 os.environ["AUTH_THROTTLE_ENABLED"] = "false"
+os.environ["REDIS_URL"] = ""
 os.environ["SECRET_KEY"] = "test-secret-key-for-talentforge"
 os.environ["PGSSLMODE"] = "disable"
 # The test network has no AI providers: guard checks use their built-in rules only.

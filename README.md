@@ -517,7 +517,8 @@ docker build -t talentforge-ai .
 docker run --env-file .env -p 8000:8000 talentforge-ai
 
 # Start the local test database and Redis from this repository
-docker compose --profile test up -d --wait postgres-test redis
+docker compose --profile test up -d --wait postgres-test
+docker compose -p talentforge-local up -d --wait redis
 ```
 
 ---

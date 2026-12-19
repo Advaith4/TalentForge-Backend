@@ -26,6 +26,7 @@ from src.models import (
     User,
 )
 from src.resume_lab import parse_resume
+from src.services.document_storage import document_bytes
 from src.services.recruitment_ai import application_payload
 from src.services.workforce import departments as dept_service
 from src.shared.time import utc_now_naive
@@ -164,8 +165,7 @@ def hire_candidate(application_id: int, req: HireApplicationReq, session: Sessio
                 employee_id=employee.id,
                 document_type=c_doc.document_type,
                 original_filename=c_doc.original_filename,
-                stored_path=c_doc.stored_path,
-                file_data=c_doc.file_data,
+                file_data=document_bytes(c_doc),
                 mime_type=c_doc.mime_type,
                 verification_status=c_doc.verification_status,
                 rejection_comment=c_doc.rejection_comment,

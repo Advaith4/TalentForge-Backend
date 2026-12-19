@@ -47,7 +47,7 @@ from .recruitment import (
     JobPosting,
     Resume,
 )
-from .tenancy import Tenant, TenantInvitation, TenantMembership
+from .tenancy import Tenant, TenantAIUsage, TenantInvitation, TenantMembership
 from .workforce import (
     AttendanceRecord,
     Department,
@@ -122,6 +122,7 @@ __all__ = [
     "SalaryHistory",
     "SkillGapAnalysis",
     "Tenant",
+    "TenantAIUsage",
     "TenantInvitation",
     "TenantMembership",
     "TrainingAssignment",

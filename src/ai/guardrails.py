@@ -19,13 +19,17 @@ import logging
 import os
 import re
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from threading import Lock
 
 import litellm
+from redis.exceptions import RedisError
 
 # Key rotation and the router-only "fallback" option come from the router's patch of litellm.completion.
 import src.services.llm_router  # noqa: F401,E402
+from src.config import settings
+from src.core.redis_client import get_redis
+from src.core.tenancy import current_tenant, tenant_work_key
 
 logger = logging.getLogger(__name__)
 
@@ -155,14 +159,35 @@ class _Cache:
     def __init__(self, size: int = 512):
         self.size, self.items, self.lock = size, OrderedDict(), Lock()
 
-    def get(self, key: str):
+    def get(self, key: str | None) -> Verdict | None:
+        if key is None:
+            return None
+        client = get_redis()
+        if client is not None:
+            try:
+                encoded = client.get(f"talentforge:guard:v1:{key}")
+                if encoded is not None:
+                    value = json.loads(encoded)
+                    return Verdict(value["flagged"], value["by"], value["score"], tuple(value["reasons"]))
+            except (RedisError, KeyError, TypeError, ValueError):
+                pass
+            return None
         with self.lock:
             if key in self.items:
                 self.items.move_to_end(key)
                 return self.items[key]
         return None
 
-    def put(self, key: str, value) -> None:
+    def put(self, key: str | None, value: Verdict) -> None:
+        if key is None:
+            return
+        client = get_redis()
+        if client is not None:
+            try:
+                client.set(f"talentforge:guard:v1:{key}", json.dumps(asdict(value)), ex=3600)
+            except RedisError:
+                pass
+            return
         with self.lock:
             self.items[key] = value
             self.items.move_to_end(key)
@@ -219,7 +244,10 @@ def injection_check(text: str | None, *, use_model: bool = True, deep: bool = Fa
     if reasons or not use_model:
         return Verdict(bool(reasons), "rules", 1.0 if reasons else 0.0, reasons)
 
-    key = ("deep:" if deep else "") + hashlib.sha256(text.encode("utf-8", "ignore")).hexdigest()
+    digest = hashlib.sha256(text.encode("utf-8", "ignore")).hexdigest()
+    key = None
+    if current_tenant.get() is not None or settings.TENANT_ISOLATION_MODE == "compatibility":
+        key = tenant_work_key(f"guard:{'deep' if deep else 'standard'}:{digest}")
     cached = _injection_cache.get(key)
     if cached is not None:
         return cached
