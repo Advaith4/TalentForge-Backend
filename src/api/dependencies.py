@@ -55,6 +55,9 @@ def _resolve_token_context(
     context = resolve_tenant_context(session, user, public_id)
     if context is None:
         return None
+    generation = payload.get("tenant_generation", 0)
+    if type(generation) is not int or generation != context.access_generation:
+        return None
 
     token_role = str(payload.get("role") or "").lower()
     if token_role != context.legacy_role:

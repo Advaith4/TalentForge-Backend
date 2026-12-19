@@ -112,6 +112,7 @@ def create_db_and_tables() -> None:
         for statement in INSTALL_STATEMENTS:
             connection.exec_driver_sql(statement)
         connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS deletion_due_at timestamp")
+        connection.exec_driver_sql("ALTER TABLE public.tenants ADD COLUMN IF NOT EXISTS access_generation integer NOT NULL DEFAULT 0")
         connection.exec_driver_sql("ALTER TABLE public.candidate_applications ADD COLUMN IF NOT EXISTS withdrawn_at timestamp")
         partitioned = set(connection.exec_driver_sql("""
             SELECT table_name FROM information_schema.columns
@@ -677,6 +678,11 @@ def _ensure_job_status_column() -> None:
         with Session(engine) as session:
             session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'OPEN'"))
             session.exec(text("ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE"))
+            session.exec(text("""
+                ALTER TABLE job_postings ADD COLUMN IF NOT EXISTS public_id varchar(36)
+                    NOT NULL DEFAULT gen_random_uuid()::text
+            """))
+            session.exec(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_job_postings_public_id ON job_postings (public_id)"))
             session.exec(text("UPDATE job_postings SET status = 'OPEN' WHERE status IS NULL OR status = ''"))
             session.commit()
     except Exception as exc:

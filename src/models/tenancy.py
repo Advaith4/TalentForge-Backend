@@ -21,6 +21,7 @@ class Tenant(SQLModel, table=True):
     plan: str = Field(default="free", max_length=32)
     data_region: str | None = Field(default=None, max_length=32)
     deletion_due_at: datetime | None = None
+    access_generation: int = Field(default=0, sa_column_kwargs={"server_default": "0"})
     settings: str = "{}"
     created_at: datetime = Field(default_factory=utc_now_naive)
 

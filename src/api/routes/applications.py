@@ -1,5 +1,6 @@
 import logging
 from typing import Any
+from uuid import UUID
 
 from fastapi import (
     APIRouter,
@@ -62,7 +63,7 @@ async def apply_to_job(
 async def apply_to_public_job(
     slug: str,
     background_tasks: BackgroundTasks,
-    job_id: int = Form(...),
+    job_public_id: UUID = Form(...),
     file: UploadFile = File(...),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_roles("candidate")),
@@ -74,6 +75,11 @@ async def apply_to_public_job(
         raise HTTPException(status_code=404, detail="Job not found")
     context = TenantContext(tenant.id, tenant.public_id, current_user, "candidate")
     with tenant_session(context) as target:
+        job_id = target.exec(select(JobPosting.id).where(
+            JobPosting.public_id == str(job_public_id), JobPosting.is_public,
+        )).one_or_none()
+        if job_id is None:
+            raise HTTPException(status_code=404, detail="Job not found")
         return await _apply_to_job(job_id, file, background_tasks, target, current_user, public_only=True)
 
 

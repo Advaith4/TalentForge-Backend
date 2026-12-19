@@ -42,6 +42,7 @@ class OrganizationSettings(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     accent: str | None = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
     monthly_token_limit: int | None = Field(default=None, ge=0, le=10**12)
+    trace_retention_days: int | None = Field(default=None, ge=1, le=3650)
 
 
 class DeletionRequest(BaseModel):
@@ -131,7 +132,8 @@ def accept_invitation(req: InvitationAccept, session: Database, context: Actor):
 def _settings(tenant: Tenant) -> OrganizationSettings:
     values = json.loads(tenant.settings)
     return OrganizationSettings(name=tenant.name, accent=(values.get("branding") or {}).get("accent"),
-                                monthly_token_limit=(values.get("ai") or {}).get("monthly_token_limit"))
+                                monthly_token_limit=(values.get("ai") or {}).get("monthly_token_limit"),
+                                trace_retention_days=(values.get("retention") or {}).get("trace_days"))
 
 
 @router.get("/organizations/settings", response_model=OrganizationSettings)
@@ -150,6 +152,8 @@ def edit_settings(req: OrganizationSettings, session: Database, context: Adminis
     values = json.loads(tenant.settings)
     values["branding"] = {**(values.get("branding") or {}), "accent": req.accent}
     values["ai"] = {**(values.get("ai") or {}), "monthly_token_limit": req.monthly_token_limit}
+    if "trace_retention_days" in req.model_fields_set:
+        values["retention"] = {**(values.get("retention") or {}), "trace_days": req.trace_retention_days}
     tenant.settings = json.dumps(values)
     session.add(AuditLog(user_id=context.user.id, action="ORGANIZATION_SETTINGS_UPDATED",
                          resource_type="tenant", resource_id=tenant.id))

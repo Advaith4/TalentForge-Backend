@@ -24,7 +24,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 def create_access_token(
     user_id: int, username: str, role: str = "candidate", *, tenant_public_id: str | None = None,
-    browser: bool = False, membership_id: int | None = None,
+    browser: bool = False, membership_id: int | None = None, access_generation: int = 0,
 ) -> str:
     expire = datetime.now(timezone.utc) + timedelta(minutes=15 if browser else settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     payload = {
@@ -35,6 +35,7 @@ def create_access_token(
     }
     if tenant_public_id is not None:
         payload["tid"] = tenant_public_id
+        payload["tenant_generation"] = access_generation
     if browser:
         payload.update(mid=membership_id, jti=uuid4().hex, iss="talentforge", aud="talentforge-api")
     return encode_jwt(payload)

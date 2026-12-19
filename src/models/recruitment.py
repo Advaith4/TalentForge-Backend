@@ -1,6 +1,7 @@
 from datetime import datetime
+from uuid import uuid4
 
-from sqlalchemy import CheckConstraint
+from sqlalchemy import CheckConstraint, text
 from sqlmodel import Field, SQLModel
 
 from src.models.tenant_owned import TenantScoped
@@ -42,6 +43,8 @@ class JobPosting(TenantScoped, table=True):
     __tablename__ = "job_postings"
 
     id: int | None = Field(default=None, primary_key=True)
+    public_id: str = Field(default_factory=lambda: str(uuid4()), max_length=36, unique=True, index=True,
+                          sa_column_kwargs={"server_default": text("gen_random_uuid()::text")})
     title: str = Field(max_length=200)
     description: str
     required_skills: str = Field(default="")

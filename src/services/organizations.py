@@ -109,7 +109,7 @@ def list_public_openings(tenant: Tenant):
     # Public reads only project fields intended for the careers board.
     context = TenantContext(tenant.id, tenant.public_id, User(id=0, username="public"), "candidate")
     with tenant_session(context) as session:
-        rows = session.exec(select(JobPosting.id, JobPosting.title, JobPosting.description, JobPosting.department,
+        rows = session.exec(select(JobPosting.public_id, JobPosting.title, JobPosting.description, JobPosting.department,
                                    JobPosting.experience_required).where(JobPosting.status == "OPEN", JobPosting.is_public)
                             .order_by(JobPosting.created_at.desc()).limit(100))
         return [dict(row._mapping) for row in rows]

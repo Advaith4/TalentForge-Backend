@@ -1,6 +1,6 @@
 import json
-from datetime import date
-from uuid import uuid4
+from datetime import date, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +9,8 @@ from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session
 
 from scripts.inventory_routes import iter_routes
+from scripts.prune_organization_traces import prune_traces
+from scripts.restore_organization import restore_organization
 from scripts.tenant_rls import verify_visibility
 from src.app import factory
 from src.api.routes import system
@@ -21,11 +23,12 @@ from src.main import app
 from src.models import (
     AuditLog, CandidateApplication, CandidateDocument, CandidateProfile, CompanyDocument, Department,
     Designation, Employee, EmployeeOnboarding, EmployeeOnboardingTask, EmployeeTicket,
-    HRNotification, InterviewSession, JobPosting, LeaveRequest, MockInterviewSession,
+    HRNotification, InterviewSession, JobPosting, LeaveRequest, LLMOpsTrace, MockInterviewSession,
     OnboardingRequiredDocument, OnboardingTask, OnboardingTemplate, Resume, Tenant, TenantMembership, User,
     TrainingAssignment, TrainingProgram,
 )
 from src.services.rag import chroma_service
+from src.shared.time import utc_now_naive
 from test_database_migrations import empty_database_url
 
 pytestmark = pytest.mark.integration
@@ -291,10 +294,19 @@ def test_organization_provisioning_invitation_and_public_jobs(enforced_api, monk
     assert client.get("/api/organizations/members", headers=hr).status_code == 403
     with admin.begin() as connection:
         connection.execute(text("UPDATE public.job_postings SET is_public=true WHERE id=:id"), {"id": FOREIGN_ID})
-    assert SECRET in client.get("/api/careers/other-company").text
+    opening = client.get("/api/careers/other-company").json()["jobs"][0]
+    assert opening["title"] == SECRET
+    assert "id" not in opening
+    assert UUID(opening["public_id"]).version == 4
     assert SECRET not in client.get("/api/careers/acme").text
     candidate_token = create_access_token(FOREIGN_ID + 1, "shared-candidate", tenant_public_id=login.json()["tenant"]["public_id"])
     candidate = {"Authorization": f"Bearer {candidate_token}"}
+    application_form = {"job_public_id": opening["public_id"]}
+    pdf = {"file": ("resume.pdf", b"%PDF-test", "application/pdf")}
+    assert client.post("/api/applications/careers/acme/apply", headers=candidate,
+                       data=application_form, files=pdf).status_code == 404
+    assert client.post("/api/applications/careers/other-company/apply", headers=candidate,
+                       data=application_form, files=pdf).status_code == 409
     history = client.get("/api/applications/me", headers=candidate)
     assert history.status_code == 200, history.text
     assert [(item["id"], item["tenant"]["slug"]) for item in history.json()] == [(FOREIGN_ID, "other-company")]
@@ -316,11 +328,42 @@ def test_organization_provisioning_invitation_and_public_jobs(enforced_api, monk
     older = client.get("/api/organizations/audit?page=2&page_size=1&action=member", headers=owner).json()
     assert older["items"][0]["resource_type"] == "invitation"
     assert client.get("/api/organizations/audit?page=1", headers=pending).status_code == 403
+    configured = client.put("/api/organizations/settings", headers=owner,
+                            json={"name": "Acme", "trace_retention_days": 30})
+    assert configured.status_code == 200, configured.text
+    assert configured.json()["trace_retention_days"] == 30
+    public_id = UUID(target["tenant_public_id"])
+    expired_at = utc_now_naive() - timedelta(days=31)
+    with Session(admin) as session:
+        tenant_id = session.connection().execute(text("SELECT id FROM public.tenants WHERE public_id=:public_id"),
+                                                 {"public_id": str(public_id)}).scalar_one()
+        session.add_all([
+            LLMOpsTrace(tenant_id=tenant_id, request_id="acme-expired", agent="fixture", timestamp=expired_at),
+            LLMOpsTrace(tenant_id=tenant_id, request_id="acme-recent", agent="fixture"),
+            LLMOpsTrace(tenant_id=FOREIGN_ID, request_id="foreign-expired", agent="fixture", timestamp=expired_at),
+        ])
+        session.commit()
+    with admin.begin() as connection:
+        assert prune_traces(connection, public_id) == 1
+        assert prune_traces(connection, public_id, apply=True) == 1
+        assert prune_traces(connection, public_id, apply=True) == 0
+        assert set(connection.execute(text("""
+            SELECT request_id FROM public.llmops_traces
+            WHERE request_id IN ('acme-expired', 'acme-recent', 'foreign-expired')
+        """)).scalars()) == {
+            "acme-recent", "foreign-expired",
+        }
     deletion = "/api/organizations/deletion"
     assert client.post(deletion, headers=owner, json={"confirm_slug": "acme"}).status_code == 404
     monkeypatch.setattr(settings, "TENANT_DELETION_REQUESTS_ENABLED", True)
     assert client.post(deletion, headers=original, json={"confirm_slug": "default"}).status_code == 403
     assert client.post(deletion, headers=owner, json={"confirm_slug": "other-company"}).status_code == 422
+    monkeypatch.setattr(settings, "AUTH_COOKIE_SECURE", False)
+    browser_headers = {"X-TalentForge-Browser": "1"}
+    browser = client.post("/api/auth/login", headers=browser_headers, json={
+        "username": "tenant-admin", "password": "MatrixPassword!42", **target,
+    })
+    assert browser.status_code == 200, browser.text
     scheduled = client.post(deletion, headers=owner, json={"confirm_slug": "acme"})
     assert scheduled.status_code == 202, scheduled.text
     assert client.get("/api/departments", headers=owner).status_code == 401
@@ -334,6 +377,20 @@ def test_organization_provisioning_invitation_and_public_jobs(enforced_api, monk
         assert state.status == "pending_deletion"
         assert 29 < state[1].total_seconds() / 86400 <= 30
         assert connection.execute(text("SELECT count(*) FROM public.audit_logs WHERE action='ORGANIZATION_DELETION_REQUESTED'")).scalar_one() == 1
+    with admin.begin() as connection:
+        assert restore_organization(connection, public_id, "Verified owner recovery") == "acme"
+        assert restore_organization(connection, public_id, "Repeated recovery") is None
+        assert connection.execute(text("SELECT count(*) FROM public.audit_logs WHERE action='ORGANIZATION_DELETION_CANCELLED'")).scalar_one() == 1
+    assert client.get("/api/departments", headers=owner).status_code == 401
+    assert client.get("/api/auth/session").status_code == 401
+    assert client.post("/api/auth/refresh", headers=browser_headers).status_code == 401
+    renewed = client.post("/api/auth/login", json={
+        "username": "tenant-admin", "password": "MatrixPassword!42", **target,
+    })
+    assert renewed.status_code == 200, renewed.text
+    assert client.get("/api/departments", headers={
+        "Authorization": f"Bearer {renewed.json()['access_token']}",
+    }).status_code == 200
 
 
 def test_runtime_consent_and_vector_isolation(enforced_api):

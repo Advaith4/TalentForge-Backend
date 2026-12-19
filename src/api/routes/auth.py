@@ -121,6 +121,7 @@ def _auth_response(
     token = create_access_token(
         context.user.id, context.user.username, context.legacy_role, tenant_public_id=context.tenant_public_id,
         browser=browser or settings.TENANT_ISOLATION_MODE == "enforced", membership_id=context.membership_id,
+        access_generation=context.access_generation,
     )
     if browser:
         record, _ = lock_browser_session(session, request)
@@ -171,6 +172,7 @@ def refresh(request: Request, response: Response, session: Annotated[Session, De
     access = create_access_token(
         user.id, user.username, context.legacy_role, tenant_public_id=context.tenant_public_id,
         browser=True, membership_id=context.membership_id,
+        access_generation=context.access_generation,
     )
     issue_browser_session(session, response, context, access, record)
     return profile

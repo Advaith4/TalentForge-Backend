@@ -23,6 +23,7 @@ class TenantContext:
     tenant_name: str = ""
     membership_id: int | None = None
     accent: str | None = None
+    access_generation: int = 0
 
     @property
     def legacy_role(self) -> str:
@@ -105,4 +106,5 @@ def _context_for(user: User, tenant: Tenant, membership: TenantMembership | None
         tenant.id, tenant.public_id, actor, role, ai_settings.get("monthly_token_limit"), tenant.slug, tenant.name,
         membership.id if membership else None,
         (tenant_settings.get("branding") or {}).get("accent"),
+        tenant.access_generation,
     )
