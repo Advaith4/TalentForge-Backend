@@ -2,10 +2,11 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
-class OnboardingTemplate(SQLModel, table=True):
+class OnboardingTemplate(TenantScoped, table=True):
     """HR-created onboarding template with a set of tasks."""
     __tablename__ = "onboarding_templates"
     id: int | None = Field(default=None, primary_key=True)
@@ -17,7 +18,7 @@ class OnboardingTemplate(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class OnboardingTask(SQLModel, table=True):
+class OnboardingTask(TenantScoped, table=True):
     """A task within an onboarding template."""
     __tablename__ = "onboarding_tasks"
     id: int | None = Field(default=None, primary_key=True)
@@ -29,7 +30,7 @@ class OnboardingTask(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class EmployeeOnboarding(SQLModel, table=True):
+class EmployeeOnboarding(TenantScoped, table=True):
     """An onboarding plan instance assigned to one employee."""
     __tablename__ = "employee_onboarding"
     id: int | None = Field(default=None, primary_key=True)
@@ -44,7 +45,7 @@ class EmployeeOnboarding(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class EmployeeOnboardingTask(SQLModel, table=True):
+class EmployeeOnboardingTask(TenantScoped, table=True):
     """Per-employee clone of a template task with completion state."""
     __tablename__ = "employee_onboarding_tasks"
     id: int | None = Field(default=None, primary_key=True)
@@ -60,7 +61,7 @@ class EmployeeOnboardingTask(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class TrainingProgram(SQLModel, table=True):
+class TrainingProgram(TenantScoped, table=True):
     """An HR-created training program that can be assigned to employees."""
     __tablename__ = "training_programs"
     id: int | None = Field(default=None, primary_key=True)
@@ -76,7 +77,7 @@ class TrainingProgram(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class TrainingAssignment(SQLModel, table=True):
+class TrainingAssignment(TenantScoped, table=True):
     """Assignment of a training program to one employee."""
     __tablename__ = "training_assignments"
     id: int | None = Field(default=None, primary_key=True)
@@ -92,7 +93,7 @@ class TrainingAssignment(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class OnboardingRequiredDocument(SQLModel, table=True):
+class OnboardingRequiredDocument(TenantScoped, table=True):
     __tablename__ = "onboarding_required_documents"
     id: int | None = Field(default=None, primary_key=True)
     template_id: int = Field(foreign_key="onboarding_templates.id", index=True)

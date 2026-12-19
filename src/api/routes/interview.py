@@ -387,7 +387,7 @@ def _enqueue_hiring_intelligence_if_needed(
     db.add(rec)
     db.commit()
     from src.services.hiring_intelligence import compile_hiring_intelligence
-    background_tasks.add_task(compile_hiring_intelligence, rec.id)
+    background_tasks.add_task(compile_hiring_intelligence, rec.id, db.info["tenant_context"])
     context = _safe_json_load(rec.personalization_context, {})
     phase = context.get("current_phase") if isinstance(context, dict) else None
     _log_interview_event("report_generation", rec.id, phase, None, status=rec.status)
@@ -412,6 +412,8 @@ def start_interview(
             raise HTTPException(status_code=404, detail="Application not found.")
         if app.candidate_user_id != current_user.id:
             raise HTTPException(status_code=403, detail="Unauthorized access to this application.")
+        if app.withdrawn_at is not None:
+            raise HTTPException(status_code=409, detail="This application has been withdrawn.")
 
         existing_session = db.exec(
             select(InterviewSession)

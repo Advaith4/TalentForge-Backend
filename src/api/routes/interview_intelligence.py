@@ -113,7 +113,7 @@ def intelligence_reanalyze(
     interview.competency_scores = None
     db.add(interview)
     db.commit()
-    background_tasks.add_task(compile_hiring_intelligence, session_id)
+    background_tasks.add_task(compile_hiring_intelligence, session_id, db.info["tenant_context"])
     return {"session_id": session_id, "status": INTERVIEW_STATUS_ANALYZING}
 
 

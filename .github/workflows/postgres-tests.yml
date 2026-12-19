@@ -41,6 +41,8 @@ jobs:
           python -m pytest -q
           tests/test_database_migrations.py
           tests/test_tenancy.py
+          tests/test_tenant_partition.py
+          tests/test_tenant_rls_cutover.py
           tests/security/test_auth_foundations.py
           tests/test_api.py
           tests/test_manager_scope.py

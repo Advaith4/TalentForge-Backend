@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from sqlmodel import Session, select
 
+from src.config import settings
 from src.core.resilience import ErrorTaxonomy
 from src.models import HumanEvaluation
 
@@ -63,10 +64,10 @@ class LLMOpsMetricsAggregator:
             return self._load_traces_from_file(self._explicit_trace_file)
 
         try:
-            from src.database.connection import engine
+            from src.database.connection import tenant_session
             from src.models import LLMOpsTrace
 
-            with Session(engine) as session:
+            with tenant_session() as session:
                 rows = session.exec(select(LLMOpsTrace).order_by(LLMOpsTrace.id.asc())).all()
                 traces: List[Dict[str, Any]] = []
                 for row in rows:
@@ -93,6 +94,9 @@ class LLMOpsMetricsAggregator:
                     )
                 return traces
         except Exception as exc:
+            if settings.TENANT_ISOLATION_MODE == "enforced":
+                logger.warning("Error reading tenant audit records: %s", exc)
+                return []
             logger.warning("Error reading audit_logs from database; falling back to file: %s", exc)
             return self._load_traces_from_file(self.trace_file)
 

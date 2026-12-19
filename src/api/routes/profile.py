@@ -392,10 +392,14 @@ def list_review_documents(
 
 @router.put("/documents/{kind}/{document_id}/decision")
 def decide_document(kind: str, document_id: int, body: DocumentDecisionReq, session: Session = Depends(get_session), current_user: User = Depends(require_roles("hr"))):
-    model = CandidateDocument if kind == "candidate" else EmployeeDocument
+    model = {"candidate": CandidateDocument, "employee": EmployeeDocument}.get(kind)
+    if model is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
     doc = session.get(model, document_id)
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found.")
+    if kind == "candidate":
+        raise HTTPException(status_code=403, detail="Candidate documents are read-only for staff.")
     doc.verification_status = body.status
     doc.rejection_comment = body.rejection_comment.strip() if body.status == "Rejected" else ""
     doc.reviewed_at = utc_now_naive()

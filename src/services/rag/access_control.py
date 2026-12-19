@@ -47,12 +47,11 @@ class RAGAccessControl:
         return RAGAccessPlan(collections=list(selected), filters=filters)
 
     def _manager_job_ids(self, user: User) -> list[int]:
-        from sqlmodel import Session
 
-        from src.database.connection import engine
+        from src.database.connection import tenant_session
         from src.services.recruitment import scope
 
-        with Session(engine) as session:
+        with tenant_session() as session:
             return scope.visible_job_ids(session, user) or []
 
     def _allowed_collections(self, user: User) -> list[str]:

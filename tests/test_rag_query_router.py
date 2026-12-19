@@ -201,7 +201,8 @@ def test_candidate_guidance_is_limited_to_own_records(tmp_path):
     assert candidate_one.username not in result["answer"]
 
 
-def test_hiring_recommendation_summary_contains_decision_context(tmp_path):
+def test_hiring_recommendation_summary_contains_decision_context(tmp_path, monkeypatch):
+    monkeypatch.setenv("RAG_ANSWER_PROVIDER", "extractive")
     _ingestion, chat = _chat_stack(tmp_path / "chroma")
     hr, _candidate_one, _candidate_two = _seed_decision_records()
 
@@ -229,7 +230,8 @@ def test_rag_endpoint_routes_database_question_with_authenticated_user():
         app.dependency_overrides.pop(get_current_user, None)
 
 
-def test_hybrid_query_falls_back_to_database_when_chroma_is_unavailable():
+def test_hybrid_query_falls_back_to_database_when_chroma_is_unavailable(monkeypatch):
+    monkeypatch.setenv("RAG_ANSWER_PROVIDER", "extractive")
     hr, _candidate_one, _candidate_two = _seed_decision_records()
     chat = RAGChatService(BrokenRetrieval(), QueryRouter())
 

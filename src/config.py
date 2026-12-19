@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     DATABASE_CONNECT_TIMEOUT: int = 10
     AUTO_CREATE_DB_SCHEMA: bool = True
     DATABASE_SCHEMA_MODE: Literal["legacy", "migrated"] = "legacy"
+    TENANT_ISOLATION_MODE: Literal["compatibility", "enforced"] = "compatibility"
 
     # --- JWT ---
     SECRET_KEY: str = "change-me-in-production-min-32-chars!!"

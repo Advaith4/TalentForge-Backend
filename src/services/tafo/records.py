@@ -11,7 +11,7 @@ from datetime import timedelta
 from sqlalchemy import func, or_
 from sqlmodel import Session, select
 
-from src.database.connection import engine
+from src.database.connection import tenant_session
 from src.models import (
     CandidateApplication,
     Employee,
@@ -99,7 +99,7 @@ def _counts(session: Session, column, condition=None) -> str:
 
 
 def _company_records(question: str) -> str:
-    with Session(engine) as session:
+    with tenant_session() as session:
         total = session.exec(select(func.count()).select_from(Employee)).one()
         recent = session.exec(select(func.count()).select_from(Employee).where(
             Employee.joining_date >= (utc_now_naive() - timedelta(days=90)).date())).one()
@@ -125,7 +125,7 @@ def _company_records(question: str) -> str:
 
 
 def _team_records(user: User, question: str) -> str:
-    with Session(engine) as session:
+    with tenant_session() as session:
         reports = Employee.manager_id == user.id
         size = session.exec(select(func.count()).select_from(Employee).where(reports)).one()
         if not size:

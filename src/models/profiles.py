@@ -2,6 +2,7 @@ from datetime import date, datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
@@ -36,10 +37,10 @@ class CandidateProfile(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class EmployeeProfile(SQLModel, table=True):
+class EmployeeProfile(TenantScoped, table=True):
     __tablename__ = "employee_profiles"
     id: int | None = Field(default=None, primary_key=True)
-    user_id: int = Field(foreign_key="users.id", index=True, unique=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
     employee_id: int | None = Field(default=None, foreign_key="employees.id", index=True)
     phone: str = Field(default="", max_length=30)
     address: str = Field(default="", max_length=500)
@@ -75,7 +76,7 @@ class CandidateDocument(SQLModel, table=True):
     reviewed_by: int | None = Field(default=None, foreign_key="users.id")
 
 
-class EmployeeDocument(SQLModel, table=True):
+class EmployeeDocument(TenantScoped, table=True):
     __tablename__ = "employee_documents"
     id: int | None = Field(default=None, primary_key=True)
     user_id: int = Field(foreign_key="users.id", index=True)

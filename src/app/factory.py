@@ -36,6 +36,7 @@ from src.config import settings
 from src.core.exceptions import http_exception_handler, validation_exception_handler
 from src.database.connection import create_db_and_tables, engine
 from src.database.migration_state import verify_migrations
+from src.database.tenant_rls import assert_runtime_role
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,13 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Starting TalentForge AI...")
+    if settings.TENANT_ISOLATION_MODE == "enforced" and settings.DATABASE_SCHEMA_MODE != "migrated":
+        raise RuntimeError("Enforced tenant isolation requires Alembic-managed schema mode")
     if settings.DATABASE_SCHEMA_MODE == "migrated":
         verify_migrations(engine)
+        if settings.TENANT_ISOLATION_MODE == "enforced":
+            with engine.connect() as connection:
+                assert_runtime_role(connection)
     else:
         create_db_and_tables()
     yield

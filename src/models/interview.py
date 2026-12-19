@@ -2,10 +2,11 @@ from datetime import datetime
 
 from sqlmodel import Field, SQLModel
 
+from src.models.tenant_owned import TenantScoped
 from src.shared.time import utc_now_naive
 
 
-class InterviewSession(SQLModel, table=True):
+class InterviewSession(TenantScoped, table=True):
     """Persisted mock interview session with full chat history."""
     __tablename__ = "interview_sessions"
 
@@ -84,7 +85,7 @@ class CareerCoachMemory(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class CandidateCredibilityReport(SQLModel, table=True):
+class CandidateCredibilityReport(TenantScoped, table=True):
     """AI analysis comparing resume claims against interview evidence."""
     __tablename__ = "candidate_credibility_reports"
 
@@ -106,7 +107,7 @@ class CandidateCredibilityReport(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class InterviewIntelligenceReport(SQLModel, table=True):
+class InterviewIntelligenceReport(TenantScoped, table=True):
     """Persisted HR-facing interview intelligence summary for one official interview."""
     __tablename__ = "interview_intelligence_reports"
 
@@ -132,7 +133,7 @@ class InterviewIntelligenceReport(SQLModel, table=True):
     updated_at: datetime = Field(default_factory=utc_now_naive)
 
 
-class HumanEvaluation(SQLModel, table=True):
+class HumanEvaluation(TenantScoped, table=True):
     """Structured 1-5 Likert Human-in-the-Loop evaluation for AI decisions."""
     __tablename__ = "human_evaluations"
 

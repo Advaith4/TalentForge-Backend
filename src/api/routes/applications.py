@@ -15,7 +15,8 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from src.api.dependencies import require_roles
-from src.database.connection import get_session
+from src.core.tenancy import TenantContext
+from src.database.connection import get_session, tenant_session
 from src.shared.pagination import build_paginated_response, paginate_query, paginate_sequence
 from src.models import (
     ApplicationAIAnalysis,
@@ -29,7 +30,7 @@ from src.models import (
 from src.services.interview_status import SUCCESSFUL_INTERVIEW_STATUSES
 from src.services.recruitment import scope
 from src.services.recruitment.hire import hire_candidate
-from src.services.recruitment.pipeline import REJECTED, SHORTLISTED, HIRED, move_stage, record_application
+from src.services.recruitment.pipeline import REJECTED, SHORTLISTED, HIRED, move_stage, record_application, withdraw_application
 from src.services.recruitment.queries import stage_history
 from src.services.recruitment.schemas import HireApplicationReq, StageChangeReq
 from src.services.recruitment_ai import (
@@ -91,7 +92,7 @@ async def apply_to_job(
 
     # Run AI analysis in the background — don't make the candidate wait for the LLM
     app_id = application.id
-    background_tasks.add_task(_run_analysis_background, app_id)
+    background_tasks.add_task(_run_analysis_background, app_id, session.info["tenant_context"])
 
     return {
         "success": True,
@@ -101,10 +102,9 @@ async def apply_to_job(
     }
 
 
-def _run_analysis_background(application_id: int) -> None:
+def _run_analysis_background(application_id: int, context: TenantContext) -> None:
     """Background task — runs AI analysis after the HTTP response is already sent."""
-    from src.database.connection import engine
-    with Session(engine) as bg_session:
+    with tenant_session(context) as bg_session:
         try:
             analyze_application(bg_session, application_id)
         except Exception as exc:  # noqa: BLE001
@@ -151,6 +151,16 @@ def list_applications(
         )
     applications = session.exec(stmt).all()
     return _bulk_application_payloads(session, applications)
+
+
+@router.post("/{application_id}/withdraw", status_code=204)
+def withdraw(
+    application_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_roles("candidate")),
+):
+    withdraw_application(session, application_id, current_user.id)
+    session.commit()
 
 
 @router.post("/{application_id}/analyze")
@@ -322,14 +332,15 @@ def _bulk_application_payloads(
             "job_title": job.title if job else "",
             "department": job.department if job else "",
             "application_date": app.application_date.isoformat() if app.application_date else None,
-            "status": app.status,
+            "status": "Withdrawn" if app.withdrawn_at else app.status,
+            "withdrawn_at": app.withdrawn_at.isoformat() if app.withdrawn_at else None,
             "ai_analysis": analysis_payload(analysis) if analysis else None,
             "interview_status": interview.status if interview else "pending",
             "interview_score": interview.avg_score if interview else None,
             "interview_session_id": interview.id if interview else None,
             "interview_token": interview.session_token if interview else None,
         }
-        if include_resume:
+        if include_resume and app.withdrawn_at is None:
             payload["resume_text"] = app.resume_text
         result.append(payload)
     return result

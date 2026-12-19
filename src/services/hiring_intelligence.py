@@ -67,21 +67,21 @@ def count_filler_words(messages: list[dict[str, Any]]) -> dict[str, int]:
         
     return counts
 
-def compile_hiring_intelligence(session_id: int):
+def compile_hiring_intelligence(session_id: int, context=None):
     """Asynchronous/background task to generate complete hiring intelligence for a session."""
+    from src.database.connection import tenant_session
+
+    with tenant_session(context) as db:
+        _compile_hiring_intelligence(db, session_id)
+
+
+def _compile_hiring_intelligence(db, session_id: int) -> None:
     total_started = time.perf_counter()
     total_start_iso = _utc_iso()
-    # Since background tasks run outside request scope, create local DB engine/session if needed,
-    # or resolve it from get_session. We will import get_session locally or import Session from sqlmodel.
-    from sqlmodel import Session
-
-    from src.database.connection import engine
-    db = Session(engine)
     
     interview_session = db.get(InterviewSession, session_id)
     if not interview_session:
         logger.error(f"Interview session {session_id} not found for hiring intelligence compilation.")
-        db.close()
         return
 
     if (
@@ -92,7 +92,6 @@ def compile_hiring_intelligence(session_id: int):
         and interview_session.behavioral_report
     ):
         logger.info("hiring_intelligence_cache_hit session_id=%s", session_id)
-        db.close()
         return
 
     messages = []
@@ -299,7 +298,6 @@ Return ONLY valid JSON matching this exact structure:
         reason = str(exc) if isinstance(exc, AnalysisUnavailable) else "The AI service failed while analysing this interview."
         logger.warning("hiring_intelligence_failed session_id=%s error=%s", session_id, type(exc).__name__)
         _record_failed_analysis(db, interview_session, reason)
-        db.close()
         return
 
     try:
@@ -315,8 +313,6 @@ Return ONLY valid JSON matching this exact structure:
     except Exception:
         logger.exception("Failed to persist hiring intelligence for session %s", session_id)
         _record_failed_analysis(db, interview_session, "The analysis could not be saved.")
-    finally:
-        db.close()
 
 
 class AnalysisUnavailable(RuntimeError):

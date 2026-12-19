@@ -5,7 +5,7 @@ FastAPI dependency injectors — DB session and JWT-authenticated current user.
 import os
 from collections.abc import AsyncIterator
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.concurrency import run_in_threadpool
 from sqlmodel import Session
@@ -14,7 +14,9 @@ from src.core.auth_throttle import AuthThrottle
 from src.core.security import decode_token
 from src.core.tenancy import TenantContext, current_tenant, resolve_default_tenant
 from src.database.connection import get_session
+from src.database.tenant_sessions import bind_tenant
 from src.models import User
+from src.services.authentication import load_verified_identity
 
 _bearer = HTTPBearer(auto_error=False)
 
@@ -35,7 +37,7 @@ def _resolve_token_context(
     except (KeyError, TypeError, ValueError):
         return None
 
-    user = session.get(User, user_id)
+    user = load_verified_identity(session, user_id)
     if user is None:
         return None
 
@@ -49,14 +51,18 @@ def _resolve_token_context(
 
     if "tid" in payload and payload["tid"] != context.tenant_public_id:
         return None
+    bind_tenant(session, context)
     return context
 
 
 async def _optional_tenant_context(
+    request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(_bearer),
     session: Session = Depends(get_session),
 ) -> AsyncIterator[TenantContext | None]:
     context = await run_in_threadpool(_resolve_token_context, credentials, session)
+    if context is not None:
+        request.state.tenant_context = context
     token = current_tenant.set(context)
     try:
         yield context

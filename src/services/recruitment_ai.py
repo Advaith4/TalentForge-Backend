@@ -28,6 +28,8 @@ def analyze_application(session: Session, application_id: int, force: bool = Fal
     application = session.get(CandidateApplication, application_id)
     if not application:
         raise ValueError("Application not found")
+    if application.withdrawn_at is not None:
+        raise ValueError("Application has been withdrawn")
 
     existing = session.exec(
         select(ApplicationAIAnalysis).where(ApplicationAIAnalysis.application_id == application_id)
@@ -191,7 +193,8 @@ def application_payload(session: Session, application: CandidateApplication, inc
         "job_title": job.title if job else "",
         "department": job.department if job else "",
         "application_date": application.application_date.isoformat() if application.application_date else None,
-        "status": application.status,
+        "status": "Withdrawn" if application.withdrawn_at else application.status,
+        "withdrawn_at": application.withdrawn_at.isoformat() if application.withdrawn_at else None,
         "version": application.version,
         "stage_changed_at": application.stage_changed_at.isoformat() if application.stage_changed_at else None,
         "ai_analysis": analysis_payload(analysis) if analysis else None,
@@ -200,7 +203,7 @@ def application_payload(session: Session, application: CandidateApplication, inc
         "interview_session_id": interview.id if interview else None,
         "interview_token": interview.session_token if interview else None,
     }
-    if include_resume:
+    if include_resume and application.withdrawn_at is None:
         payload["resume_text"] = application.resume_text
     return payload
 

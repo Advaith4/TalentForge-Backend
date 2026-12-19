@@ -159,7 +159,7 @@ def test_short_term_working_memory():
     assert history[1]["agent"] == "ResumeAnalystAgent"
 
 
-def test_hitl_approval_and_audit_trail_flow():
+def test_hitl_approval_and_audit_trail_flow(monkeypatch):
     """Task 1.5: Verify Human-in-the-Loop approval state machine and audit log trail."""
     suffix = uuid.uuid4().hex[:6]
     hr_token = _register(f"hr_{suffix}", "hr")
@@ -191,8 +191,11 @@ def test_hitl_approval_and_audit_trail_flow():
         session.refresh(app_obj)
         app_id = app_obj.id
 
-    # 2. Trigger the analysis. The test network has no AI provider, so this is the labelled keyword fallback,
-    # which always goes to HR review.
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("Screening provider is unavailable")
+
+    monkeypatch.setattr("src.services.recruitment_ai._run_crewai_analysis", unavailable)
+    # The labelled fallback always goes to HR review.
     with Session(engine) as session:
         analysis = analyze_application(session, app_id, force=True)
         assert analysis.source == "fallback"
@@ -218,9 +221,9 @@ def test_hitl_approval_and_audit_trail_flow():
     )
     assert audit_resp.status_code == 200, audit_resp.text
     logs = audit_resp.json()
-    assert len(logs) >= 1
-    assert logs[0]["action"] == "HITL_APPROVE"
-    assert "Strong candidate" in logs[0]["details"]
+    approvals = [entry for entry in logs if entry["action"] == "HITL_APPROVE"]
+    assert len(approvals) == 1
+    assert "Strong candidate" in approvals[0]["details"]
 
 
 def test_request_tracing_middleware():

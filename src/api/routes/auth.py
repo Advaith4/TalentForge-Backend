@@ -14,6 +14,7 @@ from src.core.auth_throttle import AuthThrottle
 from src.core.security import create_access_token
 from src.core.tenancy import resolve_default_tenant
 from src.database.connection import get_session
+from src.database.tenant_sessions import bind_tenant
 from src.models import User
 from src.services.authentication import authenticate, has_resume, register_candidate
 
@@ -50,17 +51,18 @@ class AuthResponse(BaseModel):
     has_resume: bool
 
 
-def auth_response(session: Session, user: User, resume_available: bool) -> AuthResponse:
+def auth_response(session: Session, user: User, *, check_resume: bool = False) -> AuthResponse:
     context = resolve_default_tenant(session, user)
     if context is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account unavailable")
+    bind_tenant(session, context)
     return AuthResponse(
         access_token=create_access_token(user.id, user.username, context.legacy_role,
                                          tenant_public_id=context.tenant_public_id),
         user_id=user.id,
         username=user.username,
         role=context.legacy_role,
-        has_resume=resume_available,
+        has_resume=check_resume and has_resume(session, user.id),
     )
 
 
@@ -72,7 +74,7 @@ def register(req: RegisterReq, request: Request, session: Annotated[Session, Dep
     if user is None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
 
-    return auth_response(session, user, resume_available=False)
+    return auth_response(session, user)
 
 
 @router.post("/login", response_model=AuthResponse)
@@ -85,4 +87,4 @@ def login(req: LoginReq, request: Request, session: Annotated[Session, Depends(g
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect username or password")
 
-    return auth_response(session, user, resume_available=has_resume(session, user.id))
+    return auth_response(session, user, check_resume=True)

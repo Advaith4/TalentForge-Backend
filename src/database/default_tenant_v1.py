@@ -46,4 +46,17 @@ AFTER INSERT OR UPDATE OF role ON public.users
 FOR EACH ROW EXECUTE FUNCTION public.tf_sync_default_membership()
 """
 
+SCOPED_SYNC_FUNCTION = SYNC_FUNCTION.replace(
+    "BEGIN\n",
+    """BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM public.tenants
+        WHERE slug = 'default' AND id = NULLIF(current_setting('app.tenant_id', true), '')::bigint
+    ) THEN
+        RETURN NEW;
+    END IF;
+""",
+    1,
+)
+
 INSTALL_STATEMENTS = (SEED_TENANT, SYNC_FUNCTION, SYNC_TRIGGER, BACKFILL_MEMBERSHIPS)
